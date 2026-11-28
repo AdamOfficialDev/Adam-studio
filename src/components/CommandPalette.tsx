@@ -10,6 +10,7 @@ import {
   MonitorDown,
   Palette,
   Plus,
+  RefreshCw,
   Settings,
   Sparkles,
   Terminal,
@@ -45,6 +46,9 @@ interface CommandPaletteProps {
   onInsertTemplate: (template: string) => void;
   showInstallOption?: boolean;
   onInstallApp?: () => void;
+  hasPwaUpdate?: boolean;
+  onCheckPwaUpdate?: () => void;
+  onApplyPwaUpdate?: () => void;
 }
 
 export function CommandPalette({
@@ -64,6 +68,9 @@ export function CommandPalette({
   onInsertTemplate,
   showInstallOption = false,
   onInstallApp,
+  hasPwaUpdate = false,
+  onCheckPwaUpdate,
+  onApplyPwaUpdate,
 }: CommandPaletteProps) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -139,6 +146,19 @@ export function CommandPalette({
               <MonitorDown className="text-primary" />
               <span>Install Adam Studio sebagai Aplikasi (PWA)</span>
             </CommandItem>
+          )}
+          {hasPwaUpdate && onApplyPwaUpdate ? (
+            <CommandItem onSelect={() => run(onApplyPwaUpdate)}>
+              <RefreshCw className="text-emerald-400" />
+              <span>Terapkan Update PWA Adam Studio & Reload</span>
+            </CommandItem>
+          ) : (
+            onCheckPwaUpdate && (
+              <CommandItem onSelect={() => run(onCheckPwaUpdate)}>
+                <RefreshCw className="text-primary" />
+                <span>Cek Pembaruan Aplikasi (PWA Update)</span>
+              </CommandItem>
+            )
           )}
           <CommandItem onSelect={() => run(onOpenModelSelector)}>
             <Cpu className="text-primary" />

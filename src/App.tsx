@@ -10,7 +10,7 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { Toaster, toast } from 'sonner';
-import { useRegisterSW } from 'virtual:pwa-register/react';
+import { usePwaUpdate } from '@/hooks/usePwaUpdate';
 import {
   ArrowDown,
   ChevronDown,
@@ -33,6 +33,7 @@ import {
   MoreVertical,
   Palette,
   Radio,
+  RefreshCw,
   Settings,
   Sparkles,
   Unlink,
@@ -309,24 +310,16 @@ export default function App() {
   const { isStandalone, isIos, isOnline, canNativeInstall, triggerNativeInstall } = usePwaInstall();
 
   const {
-    needRefresh: [needRefresh],
-    updateServiceWorker,
-  } = useRegisterSW();
-
-  useEffect(() => {
-    if (needRefresh) {
-      toast('Pembaruan Adam Studio tersedia', {
-        description: 'Muat ulang untuk mendapatkan versi terbaru.',
-        duration: 10000,
-        action: {
-          label: 'Update',
-          onClick: () => {
-            void updateServiceWorker(true);
-          },
-        },
-      });
-    }
-  }, [needRefresh, updateServiceWorker]);
+    appVersion,
+    needRefresh,
+    status: pwaUpdateStatus,
+    statusMessage: pwaUpdateMessage,
+    lastCheckedAt: pwaLastCheckedAt,
+    isChecking: pwaChecking,
+    isApplying: pwaApplying,
+    checkForUpdate: checkPwaUpdate,
+    applyUpdate: applyPwaUpdate,
+  } = usePwaUpdate(isOnline);
 
   const handleInstallAction = useCallback(async () => {
     if (canNativeInstall) {
@@ -2119,6 +2112,8 @@ export default function App() {
               onCycleSkin={handleCycleSkin}
               showInstallButton={!isStandalone}
               onInstallApp={() => void handleInstallAction()}
+              hasPwaUpdate={needRefresh}
+              onApplyPwaUpdate={() => void applyPwaUpdate()}
               keyPoolSummary={keyPoolSummary}
               activeKeyPoolCount={activeKeyPoolCount}
               skin={settings.skin}
@@ -2495,6 +2490,25 @@ export default function App() {
                       <DropdownMenuItem onClick={() => void handleInstallAction()}>
                         <MonitorDown className="h-3.5 w-3.5 text-primary" />
                         Install Adam Studio App
+                      </DropdownMenuItem>
+                    )}
+                    {needRefresh ? (
+                      <DropdownMenuItem
+                        onClick={() => void applyPwaUpdate()}
+                        className="text-emerald-400 focus:text-emerald-300"
+                      >
+                        <RefreshCw className={cn('h-3.5 w-3.5', pwaApplying && 'animate-spin')} />
+                        Update PWA Tersedia — Reload
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem
+                        disabled={pwaChecking}
+                        onClick={() => void checkPwaUpdate()}
+                      >
+                        <RefreshCw
+                          className={cn('h-3.5 w-3.5 text-primary', pwaChecking && 'animate-spin')}
+                        />
+                        {pwaChecking ? 'Memeriksa Update PWA...' : 'Cek Update PWA'}
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuSeparator />
@@ -3058,6 +3072,16 @@ export default function App() {
               setConversations(restored);
               if (restored.length > 0) setActiveId(restored[0].id);
             }}
+            appVersion={appVersion}
+            isStandalone={isStandalone}
+            pwaUpdateStatus={pwaUpdateStatus}
+            pwaUpdateMessage={pwaUpdateMessage}
+            pwaNeedRefresh={needRefresh}
+            pwaLastCheckedAt={pwaLastCheckedAt}
+            pwaChecking={pwaChecking}
+            pwaApplying={pwaApplying}
+            onCheckPwaUpdate={() => void checkPwaUpdate()}
+            onApplyPwaUpdate={() => void applyPwaUpdate()}
           />
 
           <ImportChatDialog
@@ -3117,6 +3141,9 @@ export default function App() {
             onInsertTemplate={(tpl) => setExternalDraft(tpl)}
             showInstallOption={!isStandalone}
             onInstallApp={() => void handleInstallAction()}
+            hasPwaUpdate={needRefresh}
+            onCheckPwaUpdate={() => void checkPwaUpdate()}
+            onApplyPwaUpdate={() => void applyPwaUpdate()}
           />
 
           <BookmarksDialog

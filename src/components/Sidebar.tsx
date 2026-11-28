@@ -35,6 +35,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Sparkles,
@@ -99,6 +100,8 @@ interface SidebarProps {
   onCycleSkin: () => void;
   showInstallButton?: boolean;
   onInstallApp?: () => void;
+  hasPwaUpdate?: boolean;
+  onApplyPwaUpdate?: () => void;
   keyPoolSummary?: KeyPoolSummary | null;
   activeKeyPoolCount?: number;
   skin?: ThemeSkin;
@@ -147,6 +150,8 @@ export const Sidebar = memo(function Sidebar({
   onCycleSkin,
   showInstallButton = false,
   onInstallApp,
+  hasPwaUpdate = false,
+  onApplyPwaUpdate,
   keyPoolSummary = null,
   activeKeyPoolCount = 0,
   skin = 'obsidian',
@@ -1155,6 +1160,26 @@ export const Sidebar = memo(function Sidebar({
 
         {/* Collapsible Usage & Status Footer */}
         <div className="shrink-0 border-t bg-card/90">
+          {hasPwaUpdate && onApplyPwaUpdate && (
+            <div className="border-b px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onApplyPwaUpdate();
+                  onCloseMobile();
+                }}
+                className="flex w-full items-center justify-between rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-400 transition-colors hover:bg-emerald-500/20"
+              >
+                <span className="flex items-center gap-1.5">
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Update PWA Tersedia</span>
+                </span>
+                <span className="rounded bg-emerald-500/20 px-1.5 py-0 font-mono text-[9.5px]">
+                  Reload
+                </span>
+              </button>
+            </div>
+          )}
           {showInstallButton && onInstallApp && (
             <div className="border-b px-2.5 py-1.5">
               <button

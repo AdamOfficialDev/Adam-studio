@@ -21,6 +21,7 @@ import {
   ShieldAlert,
   Shuffle,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Trash2,
   Upload,
@@ -53,6 +54,7 @@ import {
   getIndexedDbStats,
   restoreConversationsBackup,
 } from '@/lib/db';
+import type { PwaUpdateStatus } from '@/hooks/usePwaUpdate';
 import { countApiKeys, DEFAULT_SETTINGS, parseUniqueApiKeys } from '@/lib/storage';
 import type {
   AppSettings,
@@ -76,6 +78,16 @@ interface SettingsDialogProps {
   onSave: (next: AppSettings) => void;
   onConversationsRestored?: (convs: Conversation[]) => void;
   onKeyPoolSummaryChange?: (summary: KeyPoolSummary) => void;
+  appVersion?: string;
+  isStandalone?: boolean;
+  pwaUpdateStatus?: PwaUpdateStatus;
+  pwaUpdateMessage?: string;
+  pwaNeedRefresh?: boolean;
+  pwaLastCheckedAt?: number | null;
+  pwaChecking?: boolean;
+  pwaApplying?: boolean;
+  onCheckPwaUpdate?: () => void;
+  onApplyPwaUpdate?: () => void;
 }
 
 const THEME_SKINS: Array<{
@@ -159,6 +171,16 @@ export const SettingsDialog = memo(function SettingsDialog({
   onSave,
   onConversationsRestored,
   onKeyPoolSummaryChange,
+  appVersion = '5.2.0',
+  isStandalone = false,
+  pwaUpdateStatus = 'idle',
+  pwaUpdateMessage = 'Belum diperiksa',
+  pwaNeedRefresh = false,
+  pwaLastCheckedAt = null,
+  pwaChecking = false,
+  pwaApplying = false,
+  onCheckPwaUpdate,
+  onApplyPwaUpdate,
 }: SettingsDialogProps) {
   const effectiveModel = activeModel || DEFAULT_MODEL_ID;
   const thinkingCaps = getModelThinkingCapabilities(effectiveModel);
@@ -1660,6 +1682,68 @@ export const SettingsDialog = memo(function SettingsDialog({
                       </Button>
                     </div>
                   </div>
+
+                    <div className="space-y-3 rounded-2xl border bg-card/60 p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-sm font-medium">
+                          <Smartphone className="h-4 w-4 text-primary" />
+                          <span>Aplikasi & Update PWA</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 font-mono text-[10.5px]">
+                          <span className="rounded-full border border-border/70 bg-background/70 px-2 py-0.5 text-muted-foreground">
+                            v{appVersion}
+                          </span>
+                          <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-primary">
+                            {isStandalone ? 'Standalone PWA' : 'Web Browser'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span
+                          className={cn(
+                            pwaNeedRefresh || pwaUpdateStatus === 'available'
+                              ? 'font-medium text-emerald-400'
+                              : pwaUpdateStatus === 'error'
+                                ? 'text-rose-400'
+                                : 'text-muted-foreground'
+                          )}
+                        >
+                          {pwaUpdateMessage}
+                        </span>
+                        {pwaLastCheckedAt && (
+                          <span className="font-mono text-[10px] text-muted-foreground/80">
+                            Dicek {new Date(pwaLastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {onCheckPwaUpdate && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={pwaChecking || pwaApplying}
+                            onClick={onCheckPwaUpdate}
+                            className="h-8 gap-1.5 rounded-xl text-xs"
+                          >
+                            <RefreshCw className={cn('h-3.5 w-3.5', pwaChecking && 'animate-spin')} />
+                            <span>{pwaChecking ? 'Memeriksa...' : 'Cek Update'}</span>
+                          </Button>
+                        )}
+                        {pwaNeedRefresh && onApplyPwaUpdate && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={pwaApplying}
+                            onClick={onApplyPwaUpdate}
+                            className="h-8 gap-1.5 rounded-xl bg-emerald-600 text-xs text-white hover:bg-emerald-500"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>{pwaApplying ? 'Memperbarui...' : 'Update & Reload'}</span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
 
                     <div className="flex items-center justify-between gap-4 rounded-2xl border bg-card/60 p-3.5">
                       <div className="space-y-0.5">
