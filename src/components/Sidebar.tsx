@@ -156,6 +156,7 @@ export const Sidebar = memo(function Sidebar({
   const [filterTab, setFilterTab] = useState<SidebarFilter>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [collapsedBuckets, setCollapsedBuckets] = useState<Record<string, boolean>>({});
   const [sidebarWidth, setSidebarWidth] = useState<number>(loadSavedWidth);
   const [isResizing, setIsResizing] = useState(false);
@@ -394,6 +395,7 @@ export const Sidebar = memo(function Sidebar({
   const renderConversationRow = (conv: Conversation) => {
     const isActive = conv.id === activeId;
     const isEditing = editingId === conv.id;
+    const isMenuOpen = openMenuId === conv.id;
     const isStreaming = streamingConvId === conv.id;
     const hasCanvas = canvasIds.has(conv.id);
     const wsFilesCount = Object.keys(conv.workspace?.files || {}).length;
@@ -498,13 +500,25 @@ export const Sidebar = memo(function Sidebar({
               </div>
             </button>
 
-            {/* Timestamp (hides on desktop hover to reveal quick-action dock) */}
-            <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground/70 md:group-hover:hidden">
+            {/* Timestamp (hides on desktop hover or when dropdown menu is open) */}
+            <span
+              className={cn(
+                'shrink-0 font-mono text-[9.5px] text-muted-foreground/70 md:group-hover:hidden md:group-focus-within:hidden',
+                isMenuOpen && 'hidden'
+              )}
+            >
               {formatRelativeShort(conv.updatedAt)}
             </span>
 
             {/* Desktop hover quick actions + Mobile menu trigger */}
-            <div className="flex shrink-0 items-center gap-0.5 md:hidden md:group-hover:flex md:group-focus-within:flex">
+            <div
+              className={cn(
+                'flex shrink-0 items-center gap-0.5',
+                isMenuOpen
+                  ? 'flex'
+                  : 'md:hidden md:group-hover:flex md:group-focus-within:flex'
+              )}
+            >
               <button
                 type="button"
                 onClick={(e) => {
@@ -530,7 +544,10 @@ export const Sidebar = memo(function Sidebar({
               >
                 <Pencil className="h-3 w-3" />
               </button>
-              <DropdownMenu>
+              <DropdownMenu
+                open={isMenuOpen}
+                onOpenChange={(nextOpen) => setOpenMenuId(nextOpen ? conv.id : null)}
+              >
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
@@ -541,7 +558,7 @@ export const Sidebar = memo(function Sidebar({
                     <MoreHorizontal className="h-3.5 w-3.5" />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuContent align="end" collisionPadding={8} className="w-44">
                   <DropdownMenuItem onClick={() => onTogglePinConversation(conv.id)}>
                     {conv.pinned ? (
                       <>
@@ -557,6 +574,7 @@ export const Sidebar = memo(function Sidebar({
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => {
+                      setOpenMenuId(null);
                       setEditingId(conv.id);
                       setEditingTitle(conv.title);
                     }}
