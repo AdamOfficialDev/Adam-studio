@@ -472,25 +472,47 @@ export async function startDaytonaDevServer({
     startCmd,
   ].join('\n');
 
-  const prepCmd = [
+  const stopOldCmd = [
     `pkill -f "[v]ite" >/dev/null 2>&1 || true`,
     `pkill -f "[n]ext dev" >/dev/null 2>&1 || true`,
-    `pkill -f "adam-dev-run" >/dev/null 2>&1 || true`,
+    `pkill -f "[a]dam-dev-run" >/dev/null 2>&1 || true`,
     `fuser -k ${targetPort}/tcp >/dev/null 2>&1 || true`,
-    `rm -f /tmp/adam-dev.log`,
-    `printf '%s' '${utf8ToBase64(runnerScript)}' | base64 -d > /tmp/adam-dev-run.sh`,
-    `chmod +x /tmp/adam-dev-run.sh`,
+    `rm -f /tmp/adam-dev.log /tmp/adam-dev-run.sh`,
   ].join('\n');
 
   await execDaytonaCommand({
     sandboxId,
     toolboxBaseUrl: lastToolbox,
-    command: prepCmd,
+    command: stopOldCmd,
     timeoutSec: 15,
     apiKey,
     apiUrl,
     signal,
   });
+
+  const writeRunnerRes = await execDaytonaCommand({
+    sandboxId,
+    toolboxBaseUrl: lastToolbox,
+    command: [
+      `printf '%s' '${utf8ToBase64(runnerScript)}' | base64 -d > /tmp/adam-dev-run.sh`,
+      `chmod +x /tmp/adam-dev-run.sh`,
+      `test -s /tmp/adam-dev-run.sh`,
+    ].join(' && '),
+    timeoutSec: 15,
+    apiKey,
+    apiUrl,
+    signal,
+  });
+
+  if (writeRunnerRes.exitCode !== 0) {
+    return {
+      ok: false,
+      sandboxId,
+      message: 'Gagal menulis /tmp/adam-dev-run.sh di Daytona Sandbox.',
+      output: writeRunnerRes.output,
+      installOutput,
+    };
+  }
 
   // Utama: Daytona Toolbox Session API (runAsync: true agar proses daemon bertahan setelah HTTP request selesai)
   let launchedViaSession = false;
