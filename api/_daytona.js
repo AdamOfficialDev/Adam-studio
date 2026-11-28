@@ -1174,6 +1174,7 @@ export async function handleDaytonaAction({ action, body = {}, apiKey, apiUrl, g
     ['deploy-preview', 'clone-github', 'exec', 'sync'].includes(String(action || ''))
   ) {
     effectiveSandboxId = await findReusableDaytonaSandbox({
+      projectId: body?.projectId || '',
       apiKey: cfg.apiKey,
       apiUrl: cfg.apiUrl,
       signal,

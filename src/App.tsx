@@ -682,9 +682,25 @@ export default function App() {
   );
 
   const handleCloneGitHubToWorkspace = useCallback(
-    (project: GitHubProjectContext, files: Array<{ path: string; content: string }>) => {
-      handleImportFilesToWorkspace(files, undefined, project);
-      toast.success(`${project.owner}/${project.repo} di-clone ke Emergent (${files.length} file)`);
+    (
+      project: GitHubProjectContext,
+      files: Array<{ path: string; content: string }>,
+      sandboxInfo?: {
+        sandboxId?: string;
+        previewUrl?: string;
+        previewToken?: string;
+        vmFileTree?: string[];
+        vmTotalFiles?: number;
+      }
+    ) => {
+      handleImportFilesToWorkspace(files, sandboxInfo, project);
+      if (sandboxInfo?.sandboxId) {
+        toast.success(
+          `${project.owner}/${project.repo} di-clone ke Daytona VM (${sandboxInfo.vmTotalFiles ?? files.length} total file, ${files.length} dimuat ke editor)`
+        );
+      } else {
+        toast.success(`${project.owner}/${project.repo} di-clone ke Emergent (${files.length} file)`);
+      }
     },
     [handleImportFilesToWorkspace]
   );
@@ -2900,6 +2916,8 @@ export default function App() {
                       info.previewToken !== undefined
                         ? info.previewToken
                         : baseWs.daytonaPreviewToken,
+                    vmFileTree: info.vmFileTree ?? baseWs.vmFileTree,
+                    vmTotalFiles: info.vmTotalFiles ?? baseWs.vmTotalFiles,
                   },
                 };
               })
@@ -3052,7 +3070,11 @@ export default function App() {
           />
 
           <GitHubConnectorDialog
-        onCloneToWorkspace={handleCloneGitHubToWorkspace}
+            onCloneToWorkspace={handleCloneGitHubToWorkspace}
+            daytonaApiKey={settings.daytonaApiKey}
+            daytonaApiUrl={settings.daytonaApiUrl}
+            existingSandboxId={activeConversation?.workspace?.daytonaSandboxId}
+            projectId={activeConversation?.workspace?.projectId}
             open={githubDialogOpen}
             onOpenChange={setGithubDialogOpen}
             githubToken={settings.githubToken}

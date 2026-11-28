@@ -45,16 +45,29 @@ interface RepoSummary {
   updatedAt: string;
 }
 
+interface SandboxCloneInfo {
+  sandboxId?: string;
+  previewUrl?: string;
+  previewToken?: string;
+  vmFileTree?: string[];
+  vmTotalFiles?: number;
+}
+
 interface GitHubConnectorDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   githubToken: string;
   onUpdateGithubToken: (token: string) => void;
+  daytonaApiKey?: string;
+  daytonaApiUrl?: string;
+  existingSandboxId?: string;
+  projectId?: string;
   currentProject?: GitHubProjectContext;
   onAttachProject: (project: GitHubProjectContext) => void;
   onCloneToWorkspace?: (
     project: GitHubProjectContext,
-    files: Array<{ path: string; content: string }>
+    files: Array<{ path: string; content: string }>,
+    sandboxInfo?: SandboxCloneInfo
   ) => void;
   onDetachProject?: () => void;
 }
@@ -64,6 +77,10 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
   onOpenChange,
   githubToken,
   onUpdateGithubToken,
+  daytonaApiKey,
+  daytonaApiUrl,
+  existingSandboxId,
+  projectId,
   currentProject,
   onAttachProject,
   onCloneToWorkspace,
@@ -87,6 +104,7 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
   const [applying, setApplying] = useState(false);
   const [cloningWorkspace, setCloningWorkspace] = useState(false);
   const [cloneProgress, setCloneProgress] = useState<string | null>(null);
+  const [daytonaReady, setDaytonaReady] = useState<boolean | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -104,8 +122,21 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
         setSelectedPaths([]);
         setAgenticToolsEnabled(true);
       }
+      const sbHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (daytonaApiKey?.trim()) sbHeaders['x-daytona-api-key'] = daytonaApiKey.trim();
+      if (daytonaApiUrl?.trim()) sbHeaders['x-daytona-api-url'] = daytonaApiUrl.trim();
+      fetch('/api/sandbox', {
+        method: 'POST',
+        headers: sbHeaders,
+        body: JSON.stringify({ action: 'status' }),
+      })
+        .then((r) => r.json())
+        .then((d: { ok?: boolean; configured?: boolean }) => {
+          setDaytonaReady(Boolean(d?.ok || d?.configured));
+        })
+        .catch(() => setDaytonaReady(Boolean(daytonaApiKey?.trim())));
     }
-  }, [open, currentProject, githubToken]);
+  }, [open, currentProject, githubToken, daytonaApiKey, daytonaApiUrl]);
 
   const filteredRepos = useMemo(() => {
     const q = repoSearch.trim().toLowerCase();
@@ -327,12 +358,15 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
     setCloningWorkspace(true);
     setErrorMsg(null);
     try {
+      const cleanToken = tokenDraft.trim();
+      onUpdateGithubToken(cleanToken);
+
       const existingMap = new Map(loadedProject.pinnedFiles.map((f) => [f.path, f]));
       const pathsToFetch = selectedPaths.filter((p) => !existingMap.has(p));
       if (pathsToFetch.length > 0) {
         const res = await fetch('/api/github', {
           method: 'POST',
-          headers: makeHeaders(tokenDraft.trim()),
+          headers: makeHeaders(cleanToken),
           body: JSON.stringify({
             action: 'read-files',
             owner: loadedProject.owner,
@@ -347,6 +381,72 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
         }
       }
 
+      const finalPinned = selectedPaths
+        .map((p) => existingMap.get(p))
+        .filter((f): f is GitHubProjectFile => Boolean(f));
+
+      // Jalur Utama (VM-First): Clone langsung ke Daytona VM tanpa batas size
+      if (daytonaReady !== false) {
+        setCloneProgress('Daytona VM...');
+        const sbHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (daytonaApiKey?.trim()) sbHeaders['x-daytona-api-key'] = daytonaApiKey.trim();
+        if (daytonaApiUrl?.trim()) sbHeaders['x-daytona-api-url'] = daytonaApiUrl.trim();
+        if (cleanToken) sbHeaders['x-github-token'] = cleanToken;
+
+        const sbRes = await fetch('/api/sandbox', {
+          method: 'POST',
+          headers: sbHeaders,
+          body: JSON.stringify({
+            action: 'clone-github',
+            sandboxId: existingSandboxId,
+            projectId,
+            owner: loadedProject.owner,
+            repo: loadedProject.repo,
+            branch: loadedProject.branch,
+            autoStart: false,
+            maxWorkspaceFiles: 40,
+          }),
+        });
+        const sbData = (await sbRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          message?: string;
+          sandboxId?: string;
+          previewUrl?: string;
+          previewToken?: string;
+          totalFiles?: number;
+          allPaths?: string[];
+          files?: Array<{ path: string; content: string }>;
+        };
+
+        if (sbRes.ok && sbData.ok && sbData.sandboxId && Array.isArray(sbData.files)) {
+          const now = Date.now();
+          const attached: GitHubProjectContext = {
+            ...loadedProject,
+            pinnedFiles: finalPinned,
+            agenticToolsEnabled,
+            attachedAt: now,
+            lastSyncedAt: loadedProject.lastSyncedAt ?? now,
+          };
+          onCloneToWorkspace(attached, sbData.files, {
+            sandboxId: sbData.sandboxId,
+            previewUrl: sbData.previewUrl,
+            previewToken: sbData.previewToken,
+            vmFileTree: Array.isArray(sbData.allPaths) ? sbData.allPaths : undefined,
+            vmTotalFiles: typeof sbData.totalFiles === 'number' ? sbData.totalFiles : undefined,
+          });
+          onOpenChange(false);
+          return;
+        }
+
+        // Jika error BUKAN karena Daytona belum dikonfigurasi, hentikan & tampilkan error
+        if (sbRes.status !== 401) {
+          setErrorMsg(sbData.message || 'Gagal clone repository ke Daytona VM.');
+          return;
+        }
+        setDaytonaReady(false);
+      }
+
+      // Fallback: GitHub REST API batching jika Daytona belum dikonfigurasi
       const allClonedFiles: Array<{ path: string; content: string }> = [];
       let latestCommitSha = loadedProject.commitSha;
       let offset = 0;
@@ -355,7 +455,7 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
       while (hasMore) {
         const cloneRes = await fetch('/api/github', {
           method: 'POST',
-          headers: makeHeaders(tokenDraft.trim()),
+          headers: makeHeaders(cleanToken),
           body: JSON.stringify({
             action: 'clone-to-workspace',
             owner: loadedProject.owner,
@@ -388,9 +488,6 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
         offset = nextOff;
       }
 
-      const finalPinned = selectedPaths
-        .map((p) => existingMap.get(p))
-        .filter((f): f is GitHubProjectFile => Boolean(f));
       const now = Date.now();
       const attached: GitHubProjectContext = {
         ...loadedProject,
@@ -404,7 +501,7 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
       onCloneToWorkspace(attached, allClonedFiles);
       onOpenChange(false);
     } catch {
-      setErrorMsg('Gagal meng-clone repository ke Emergent Workspace.');
+      setErrorMsg('Gagal meng-clone repository ke Emergent / Daytona.');
     } finally {
       setCloningWorkspace(false);
       setCloneProgress(null);
@@ -719,7 +816,7 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
                     ) : (
                       <Rocket className="h-3.5 w-3.5 shrink-0" />
                     )}
-                    <span className="truncate">{cloningWorkspace && cloneProgress ? `Cloning ${cloneProgress}...` : 'Clone ke Emergent'}</span>
+                    <span className="truncate">{cloningWorkspace && cloneProgress ? `Cloning ${cloneProgress}` : daytonaReady ? 'Clone ke Daytona' : 'Clone ke Emergent'}</span>
                   </Button>
                 )}
                 <Button
