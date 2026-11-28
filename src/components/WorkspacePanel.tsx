@@ -202,6 +202,7 @@ interface WorkspacePanelProps {
     previewToken?: string;
     vmFileTree?: string[];
     vmTotalFiles?: number;
+    clearDeleted?: boolean;
   }) => void;
   onImportFiles?: (
     files: Array<{ path: string; content: string }>,
@@ -335,6 +336,9 @@ export const WorkspacePanel = memo(function WorkspacePanel({
 
   const asideRef = useRef<HTMLElement>(null);
 
+  const isVmBacked = Boolean(
+    workspace.vmBacked || (Array.isArray(workspace.vmFileTree) && workspace.vmFileTree.length > 0)
+  );
   const filePaths = useMemo(() => Object.keys(workspace.files).sort(), [workspace.files]);
   const vmAllPaths = useMemo(() => {
     const merged = new Set([...(workspace.vmFileTree || []), ...filePaths]);
@@ -391,7 +395,13 @@ export const WorkspacePanel = memo(function WorkspacePanel({
   }, [runningCmd, deployingDaytona, cmdStartedAt]);
 
   useEffect(() => {
-    lastSyncedSnapshotRef.current = new Map();
+    const initialSnap = new Map<string, string>();
+    if (isVmBacked && workspace.daytonaSandboxId) {
+      for (const f of Object.values(workspace.files)) {
+        initialSnap.set(f.path, f.content);
+      }
+    }
+    lastSyncedSnapshotRef.current = initialSnap;
     setTerminalEntries(loadPersistedTerminalEntries(workspaceScopeId));
     setCmdHistory(loadPersistedCmdHistory(workspaceScopeId));
     setTerminalError(null);
@@ -584,10 +594,21 @@ export const WorkspacePanel = memo(function WorkspacePanel({
     setEngine('daytona');
     appendLog('$ [Daytona] Menyiapkan VM, sync file, npm install, & start Vite...');
     try {
-      const hasExistingPkg = Boolean(workspace.files['package.json']);
-      const scaffolded = hasExistingPkg
-        ? Object.values(workspace.files).map((f) => ({ path: f.path, content: f.content }))
-        : scaffoldRunnableProjectFiles(workspace.files, workspace.plan?.title);
+      const prevSnap = lastSyncedSnapshotRef.current;
+      let filesToDeploy: Array<{ path: string; content: string }>;
+      if (isVmBacked) {
+        filesToDeploy = [];
+        for (const f of Object.values(workspace.files)) {
+          if (prevSnap.get(f.path) !== f.content) {
+            filesToDeploy.push({ path: f.path, content: f.content });
+          }
+        }
+      } else {
+        const hasExistingPkg = Boolean(workspace.files['package.json']);
+        filesToDeploy = hasExistingPkg
+          ? Object.values(workspace.files).map((f) => ({ path: f.path, content: f.content }))
+          : scaffoldRunnableProjectFiles(workspace.files, workspace.plan?.title);
+      }
       const res = await fetch('/api/sandbox', {
         method: 'POST',
         headers: sandboxHeaders(),
@@ -595,7 +616,17 @@ export const WorkspacePanel = memo(function WorkspacePanel({
           action: 'deploy-preview',
           sandboxId: effectiveSandboxId,
           projectId: workspaceScopeId,
-          files: scaffolded,
+          files: filesToDeploy,
+          deletedPaths: isVmBacked ? workspace.deletedPaths : undefined,
+          preserveVmFiles: isVmBacked,
+          githubProject:
+            isVmBacked && githubProject
+              ? {
+                  owner: githubProject.owner,
+                  repo: githubProject.repo,
+                  branch: githubProject.branch,
+                }
+              : undefined,
           port: 5173,
         }),
       });
@@ -637,12 +668,13 @@ export const WorkspacePanel = memo(function WorkspacePanel({
       }
 
       const syncedMap = new Map<string, string>();
-      for (const f of scaffolded) syncedMap.set(f.path, f.content);
+      for (const f of Object.values(workspace.files)) syncedMap.set(f.path, f.content);
       lastSyncedSnapshotRef.current = syncedMap;
       onUpdateSandbox?.({
         sandboxId: data.sandboxId,
         previewUrl: data.previewUrl,
         previewToken: data.previewToken,
+        clearDeleted: true,
       });
       setRefreshNonce((n) => n + 1);
       toast.success('Daytona Live Server aktif!');
@@ -812,10 +844,11 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         body: JSON.stringify({
           action: 'exec-stream',
           sandboxId: effectiveSandboxId,
-          projectId: workspace.projectId,
+          projectId: workspaceScopeId,
           command: cmd,
           files: dirtyFiles.length > 0 ? dirtyFiles : undefined,
           knownPaths: filePaths,
+          isVmBacked,
           syncBack: true,
         }),
       });
@@ -830,6 +863,8 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         previewToken?: string;
         syncedFiles?: Array<{ path: string; content: string }>;
         deletedPaths?: string[];
+        allPaths?: string[];
+        totalFiles?: number;
         message?: string;
       } = {};
 
@@ -892,11 +927,21 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         lastSyncedSnapshotRef.current = nextSnap;
       }
 
-      if (finalData.previewUrl || (finalData.sandboxId && finalData.sandboxId !== workspace.daytonaSandboxId)) {
+      if (
+        finalData.previewUrl ||
+        (finalData.sandboxId && finalData.sandboxId !== workspace.daytonaSandboxId) ||
+        (Array.isArray(finalData.allPaths) && finalData.allPaths.length > 0)
+      ) {
         onUpdateSandbox?.({
           sandboxId: finalData.sandboxId ?? workspace.daytonaSandboxId,
           ...(finalData.previewUrl ? { previewUrl: finalData.previewUrl } : {}),
           ...(finalData.previewToken ? { previewToken: finalData.previewToken } : {}),
+          ...(Array.isArray(finalData.allPaths) && finalData.allPaths.length > 0
+            ? {
+                vmFileTree: finalData.allPaths,
+                vmTotalFiles: finalData.totalFiles ?? finalData.allPaths.length,
+              }
+            : {}),
         });
         if (finalData.previewUrl) setRefreshNonce((n) => n + 1);
       }
@@ -910,7 +955,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
             sandboxId: finalData.sandboxId ?? workspace.daytonaSandboxId,
           });
         }
-        const nextSnap = new Map<string, string>();
+        const nextSnap = new Map<string, string>(lastSyncedSnapshotRef.current);
         for (const f of finalData.syncedFiles) nextSnap.set(f.path, f.content);
         lastSyncedSnapshotRef.current = nextSnap;
       }

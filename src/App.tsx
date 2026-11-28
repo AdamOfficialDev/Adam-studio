@@ -592,9 +592,11 @@ export default function App() {
     (
       files: Array<{ path: string; content: string }>,
       sandboxInfo?: {
+        projectId?: string;
         sandboxId?: string;
         previewUrl?: string;
         previewToken?: string;
+        vmBacked?: boolean;
         vmFileTree?: string[];
         vmTotalFiles?: number;
       },
@@ -605,13 +607,16 @@ export default function App() {
         let nextWs: VirtualWorkspace = base
           ? { ...base, files: { ...base.files } }
           : createEmptyWorkspace();
+        if (sandboxInfo?.projectId) nextWs.projectId = sandboxInfo.projectId;
         for (const f of files) {
           nextWs = upsertWorkspaceFile(nextWs, f.path, f.content);
         }
         if (sandboxInfo?.sandboxId) nextWs.daytonaSandboxId = sandboxInfo.sandboxId;
         if (sandboxInfo?.previewUrl !== undefined) nextWs.daytonaPreviewUrl = sandboxInfo.previewUrl;
         if (sandboxInfo?.previewToken !== undefined) nextWs.daytonaPreviewToken = sandboxInfo.previewToken;
+        if (sandboxInfo?.vmBacked !== undefined) nextWs.vmBacked = sandboxInfo.vmBacked;
         if (Array.isArray(sandboxInfo?.vmFileTree) && sandboxInfo.vmFileTree.length > 0) {
+          nextWs.vmBacked = true;
           nextWs.vmFileTree = sandboxInfo.vmFileTree;
           nextWs.vmTotalFiles = sandboxInfo.vmTotalFiles ?? sandboxInfo.vmFileTree.length;
         }
@@ -679,9 +684,11 @@ export default function App() {
       project: GitHubProjectContext,
       files: Array<{ path: string; content: string }>,
       sandboxInfo?: {
+        projectId?: string;
         sandboxId?: string;
         previewUrl?: string;
         previewToken?: string;
+        vmBacked?: boolean;
         vmFileTree?: string[];
         vmTotalFiles?: number;
       }
@@ -2932,6 +2939,7 @@ export default function App() {
                         : baseWs.daytonaPreviewToken,
                     vmFileTree: info.vmFileTree ?? baseWs.vmFileTree,
                     vmTotalFiles: info.vmTotalFiles ?? baseWs.vmTotalFiles,
+                    ...(info.clearDeleted ? { deletedPaths: undefined } : {}),
                   },
                 };
               })

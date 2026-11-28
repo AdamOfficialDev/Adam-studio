@@ -83,6 +83,14 @@ export function upsertWorkspaceFile(
     [cleanPath]: file,
   };
 
+  const nextDeleted = Array.isArray(base.deletedPaths)
+    ? base.deletedPaths.filter((p) => p !== cleanPath)
+    : undefined;
+  const nextVmTree =
+    Array.isArray(base.vmFileTree) && !base.vmFileTree.includes(cleanPath)
+      ? [...base.vmFileTree, cleanPath].sort()
+      : base.vmFileTree;
+
   return {
     ...base,
     projectId: base.projectId || generateWorkspaceProjectId(),
@@ -90,6 +98,8 @@ export function upsertWorkspaceFile(
     activePath: base.activePath && nextFiles[base.activePath] ? base.activePath : cleanPath,
     entryPath: pickEntryPath(nextFiles, base.entryPath),
     lastBuildError: null,
+    ...(nextVmTree ? { vmFileTree: nextVmTree } : {}),
+    ...(nextDeleted && nextDeleted.length > 0 ? { deletedPaths: nextDeleted } : { deletedPaths: undefined }),
     updatedAt: Date.now(),
   };
 }
@@ -103,6 +113,14 @@ export function removeWorkspaceFile(
   const nextFiles = { ...workspace.files };
   delete nextFiles[cleanPath];
 
+  const isVm = Boolean(workspace.vmBacked || (workspace.vmFileTree && workspace.vmFileTree.length > 0));
+  const nextDeleted = isVm
+    ? Array.from(new Set([...(workspace.deletedPaths || []), cleanPath]))
+    : workspace.deletedPaths;
+  const nextVmTree = Array.isArray(workspace.vmFileTree)
+    ? workspace.vmFileTree.filter((p) => p !== cleanPath)
+    : undefined;
+
   const remainingKeys = Object.keys(nextFiles);
   return {
     ...workspace,
@@ -110,6 +128,8 @@ export function removeWorkspaceFile(
     activePath:
       workspace.activePath === cleanPath ? remainingKeys[0] || '' : workspace.activePath,
     entryPath: pickEntryPath(nextFiles, workspace.entryPath),
+    ...(nextVmTree ? { vmFileTree: nextVmTree } : {}),
+    ...(nextDeleted && nextDeleted.length > 0 ? { deletedPaths: nextDeleted } : {}),
     updatedAt: Date.now(),
   };
 }

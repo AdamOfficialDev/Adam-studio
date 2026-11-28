@@ -151,6 +151,7 @@ export interface WorkspaceFile {
   content: string;
   language: string;
   updatedAt: number;
+  truncated?: boolean;
 }
 
 export interface VirtualWorkspace {
@@ -163,8 +164,10 @@ export interface VirtualWorkspace {
   daytonaSandboxId?: string;
   daytonaPreviewUrl?: string;
   daytonaPreviewToken?: string;
+  vmBacked?: boolean;
   vmFileTree?: string[];
   vmTotalFiles?: number;
+  deletedPaths?: string[];
   updatedAt: number;
 }
 

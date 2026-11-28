@@ -32,6 +32,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import type { GitHubProjectContext, GitHubProjectFile } from '@/types/chat';
 import { cn } from '@/lib/utils';
+import { generateWorkspaceProjectId } from '@/lib/workspace';
 
 interface RepoSummary {
   id: number;
@@ -46,9 +47,11 @@ interface RepoSummary {
 }
 
 interface SandboxCloneInfo {
+  projectId?: string;
   sandboxId?: string;
   previewUrl?: string;
   previewToken?: string;
+  vmBacked?: boolean;
   vmFileTree?: string[];
   vmTotalFiles?: number;
 }
@@ -387,6 +390,7 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
 
       // Jalur Utama (VM-First): Clone langsung ke Daytona VM tanpa batas size
       if (daytonaReady !== false) {
+        const effectiveProjectId = projectId?.trim() || generateWorkspaceProjectId();
         setCloneProgress('Daytona VM...');
         const sbHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
         if (daytonaApiKey?.trim()) sbHeaders['x-daytona-api-key'] = daytonaApiKey.trim();
@@ -399,7 +403,7 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
           body: JSON.stringify({
             action: 'clone-github',
             sandboxId: existingSandboxId,
-            projectId,
+            projectId: effectiveProjectId,
             owner: loadedProject.owner,
             repo: loadedProject.repo,
             branch: loadedProject.branch,
@@ -428,9 +432,11 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
             lastSyncedAt: loadedProject.lastSyncedAt ?? now,
           };
           onCloneToWorkspace(attached, sbData.files, {
+            projectId: effectiveProjectId,
             sandboxId: sbData.sandboxId,
             previewUrl: sbData.previewUrl,
             previewToken: sbData.previewToken,
+            vmBacked: true,
             vmFileTree: Array.isArray(sbData.allPaths) ? sbData.allPaths : undefined,
             vmTotalFiles: typeof sbData.totalFiles === 'number' ? sbData.totalFiles : undefined,
           });

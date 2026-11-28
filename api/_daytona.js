@@ -214,6 +214,8 @@ export async function syncFilesToDaytona({
   sandboxId,
   toolboxBaseUrl,
   files,
+  deletedPaths = [],
+  allowEmpty = false,
   appDir = '$HOME/adam-app',
   cleanSrc = false,
   projectId = '',
@@ -224,8 +226,13 @@ export async function syncFilesToDaytona({
   const entries = Array.isArray(files)
     ? files
     : Object.values(files || {}).map((f) => ({ path: f.path, content: f.content }));
+  const delEntries = Array.isArray(deletedPaths)
+    ? deletedPaths
+        .map((p) => String(p || '').replace(/\\/g, '/').replace(/^\/+/, ''))
+        .filter((p) => p && !p.includes('..'))
+    : [];
 
-  if (entries.length === 0) {
+  if (entries.length === 0 && delEntries.length === 0 && !allowEmpty) {
     throw new Error('Tidak ada file untuk disinkronkan ke Daytona.');
   }
 
@@ -244,6 +251,9 @@ export async function syncFilesToDaytona({
   }
 
   const cmds = [prepCmd];
+  for (const dp of delEntries) {
+    cmds.push(`rm -f "${appDir}/${dp}"`);
+  }
   for (const entry of entries) {
     const cleanPath = String(entry.path || '')
       .replace(/\\/g, '/')
@@ -705,6 +715,32 @@ export async function writeDaytonaFile({
   return { ok: true, sandboxId: sb.id, path: cleanPath };
 }
 
+export async function deleteDaytonaFile({
+  sandboxId,
+  filePath,
+  appDir = '$HOME/adam-app',
+  projectId = '',
+  apiKey,
+  apiUrl,
+  signal,
+}) {
+  const cleanPath = normalizeSafeRelPath(filePath);
+  const sb = await ensureDaytonaSandbox({ sandboxId, projectId, apiKey, apiUrl, signal });
+  await syncFilesToDaytona({
+    sandboxId: sb.id,
+    files: [],
+    deletedPaths: [cleanPath],
+    allowEmpty: true,
+    appDir,
+    cleanSrc: false,
+    projectId,
+    apiKey,
+    apiUrl,
+    signal,
+  });
+  return { ok: true, sandboxId: sb.id, path: cleanPath };
+}
+
 export async function listDaytonaTree({
   sandboxId,
   appDir = '$HOME/adam-app',
@@ -925,7 +961,11 @@ export async function cloneGitHubIntoDaytona({
 export async function deployAndPreviewDaytona({
   sandboxId,
   projectId = '',
-  files,
+  files = [],
+  deletedPaths = [],
+  preserveVmFiles = false,
+  githubProject = null,
+  githubToken = '',
   port = 5173,
   apiKey,
   apiUrl,
@@ -936,20 +976,92 @@ export async function deployAndPreviewDaytona({
   const entries = Array.isArray(files)
     ? files
     : Object.values(files || {}).map((f) => ({ path: f.path, content: f.content }));
-  const hasGitDirHint = entries.some((e) => String(e.path || '').startsWith('.git/'));
-  const syncRes = await syncFilesToDaytona({
-    sandboxId: sb.id,
-    files: entries,
-    appDir,
-    cleanSrc: !hasGitDirHint,
-    projectId,
-    apiKey,
-    apiUrl,
-    signal,
-  });
+  const delList = Array.isArray(deletedPaths) ? deletedPaths : [];
+  let toolboxBaseUrl;
+
+  if (preserveVmFiles) {
+    const checkRes = await execDaytonaCommand({
+      sandboxId: sb.id,
+      command: `mkdir -p ${appDir} && if [ -d ${appDir}/.git ] || [ -f ${appDir}/package.json ] || [ -n "$(ls -A ${appDir} 2>/dev/null | grep -v '^\\.adam-project-id$')" ]; then echo "VM_HAS_FILES"; else echo "VM_EMPTY"; fi`,
+      timeoutSec: 15,
+      apiKey,
+      apiUrl,
+      signal,
+    });
+    toolboxBaseUrl = checkRes.toolboxBaseUrl;
+
+    if (checkRes.output.includes('VM_EMPTY') && githubProject?.owner && githubProject?.repo) {
+      const safeToken = String(githubToken || '').trim();
+      const repoUrl = safeToken
+        ? `https://x-access-token:${safeToken}@github.com/${githubProject.owner}/${githubProject.repo}.git`
+        : `https://github.com/${githubProject.owner}/${githubProject.repo}.git`;
+      const branch = String(githubProject.branch || 'main').trim();
+      const pidMark = projectId
+        ? `printf '%s' '${utf8ToBase64(String(projectId))}' | base64 -d > ${appDir}/.adam-project-id`
+        : 'true';
+      const recloneCmd = [
+        `rm -rf ${appDir} && mkdir -p ${appDir}`,
+        `if ! git clone --depth 1 --branch ${shellQuote(branch)} ${shellQuote(repoUrl)} ${appDir} 2>&1; then`,
+        `  rm -rf ${appDir} && git clone --depth 1 ${shellQuote(repoUrl)} ${appDir} 2>&1`,
+        `fi`,
+        pidMark,
+      ].join('\n');
+      const recloneRes = await execDaytonaCommand({
+        sandboxId: sb.id,
+        toolboxBaseUrl,
+        command: recloneCmd,
+        timeoutSec: 120,
+        apiKey,
+        apiUrl,
+        signal,
+      });
+      toolboxBaseUrl = recloneRes.toolboxBaseUrl;
+      if (recloneRes.exitCode !== 0) {
+        return {
+          ok: false,
+          sandboxId: sb.id,
+          message: `Sandbox sempat kosong/expired dan gagal re-clone ${githubProject.owner}/${githubProject.repo}.`,
+          output: sanitizeSecretOutput(recloneRes.output, safeToken),
+        };
+      }
+    }
+
+    if (entries.length > 0 || delList.length > 0) {
+      const syncRes = await syncFilesToDaytona({
+        sandboxId: sb.id,
+        toolboxBaseUrl,
+        files: entries,
+        deletedPaths: delList,
+        allowEmpty: true,
+        appDir,
+        cleanSrc: false,
+        projectId,
+        apiKey,
+        apiUrl,
+        signal,
+      });
+      toolboxBaseUrl = syncRes.toolboxBaseUrl;
+    }
+  } else {
+    const hasGitDirHint = entries.some((e) => String(e.path || '').startsWith('.git/'));
+    const syncRes = await syncFilesToDaytona({
+      sandboxId: sb.id,
+      files: entries,
+      deletedPaths: delList,
+      allowEmpty: delList.length > 0,
+      appDir,
+      cleanSrc: !hasGitDirHint,
+      projectId,
+      apiKey,
+      apiUrl,
+      signal,
+    });
+    toolboxBaseUrl = syncRes.toolboxBaseUrl;
+  }
+
   return startDaytonaDevServer({
     sandboxId: sb.id,
-    toolboxBaseUrl: syncRes.toolboxBaseUrl,
+    toolboxBaseUrl,
     appDir,
     port,
     apiKey,
@@ -1107,24 +1219,31 @@ async function extractWorkspaceDiffFromDaytona({
   toolboxBaseUrl,
   appDir = '$HOME/adam-app',
   knownPaths = [],
+  isVmBacked = false,
   maxFiles = 180,
   apiKey,
   apiUrl,
   signal,
 }) {
+  const knownSetArr = Array.isArray(knownPaths) ? knownPaths.filter(Boolean) : [];
   const extractScript = [
     "const fs=require('fs'),path=require('path');",
     "const root=process.cwd();",
     "const ignoreDir=new Set(['node_modules','.git','dist','build','.next','.vercel','coverage','.turbo']);",
     "const ignoreExt=/\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|wav|exe|dll|so|dylib|lock)$/i;",
     "const ignoreFile=new Set(['package-lock.json','pnpm-lock.yaml','yarn.lock','bun.lockb','.adam-pkg-hash','.adam-project-id']);",
-    "const found=[];",
-    "function walk(dir){for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(ent.isDirectory()){if(!ignoreDir.has(ent.name))walk(path.join(dir,ent.name));}else if(ent.isFile()){if(ignoreFile.has(ent.name)||ignoreExt.test(ent.name))continue;const fp=path.join(dir,ent.name);const st=fs.statSync(fp);if(st.size<=180000){found.push(path.relative(root,fp).replace(/\\/g,'/'));}}}}",
+    `const knownSet=new Set(${JSON.stringify(knownSetArr)});`,
+    `const isVm=${Boolean(isVmBacked)};`,
+    "const allExisting=[];const readable=[];",
+    "function walk(dir){for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(ent.isDirectory()){if(!ignoreDir.has(ent.name))walk(path.join(dir,ent.name));}else if(ent.isFile()){if(ent.name==='.adam-pkg-hash'||ent.name==='.adam-project-id')continue;const fp=path.join(dir,ent.name);const rel=path.relative(root,fp).replace(/\\/g,'/');allExisting.push(rel);if(ignoreFile.has(ent.name)||ignoreExt.test(ent.name))continue;const st=fs.statSync(fp);if(st.size<=180000){readable.push(rel);}}}}",
     "if(fs.existsSync(root))walk(root);",
+    "allExisting.sort((a,b)=>a.localeCompare(b));",
+    "const coreCfg=/^(package\.json|tsconfig.*\.json|vite\.config\..*|next\.config\..*|index\.html)$/i;",
+    "const targetPaths=isVm?readable.filter(p=>knownSet.has(p)||coreCfg.test(p)):readable;",
     "const prio=/^(package\.json|tsconfig|vite\.config|next\.config|index\.html|src\/|app\/|api\/|server\/)/i;",
-    "found.sort((a,b)=>((prio.test(a)?0:1)-(prio.test(b)?0:1))||a.localeCompare(b));",
-    "const files=found.slice(0," + maxFiles + ").map(p=>({path:p,content:fs.readFileSync(path.join(root,p),'utf8')}));",
-    "console.log(JSON.stringify({allPaths:found,files}));",
+    "targetPaths.sort((a,b)=>((prio.test(a)?0:1)-(prio.test(b)?0:1))||a.localeCompare(b));",
+    "const files=targetPaths.slice(0," + maxFiles + ").map(p=>({path:p,content:fs.readFileSync(path.join(root,p),'utf8')}));",
+    "console.log(JSON.stringify({totalFiles:allExisting.length,allPaths:allExisting.slice(0,8000),files}));",
   ].join('');
 
   try {
@@ -1140,13 +1259,16 @@ async function extractWorkspaceDiffFromDaytona({
     const lastLine = res.output.trim().split('\n').pop() || '{}';
     const parsed = JSON.parse(lastLine);
     const files = Array.isArray(parsed.files) ? parsed.files : [];
-    const presentSet = new Set(Array.isArray(parsed.allPaths) ? parsed.allPaths : files.map((f) => f.path));
-    const deletedPaths = Array.isArray(knownPaths)
-      ? knownPaths.filter((p) => p && !presentSet.has(p) && !String(p).startsWith('node_modules/'))
-      : [];
-    return { syncedFiles: files, deletedPaths };
+    const allPaths = Array.isArray(parsed.allPaths) ? parsed.allPaths : files.map((f) => f.path);
+    const totalFiles = typeof parsed.totalFiles === 'number' ? parsed.totalFiles : allPaths.length;
+    const presentSet = new Set(allPaths);
+    const deletedPaths =
+      Array.isArray(knownPaths) && totalFiles <= 8000
+        ? knownPaths.filter((p) => p && !presentSet.has(p) && !String(p).startsWith('node_modules/'))
+        : [];
+    return { syncedFiles: files, deletedPaths, allPaths, totalFiles };
   } catch {
-    return { syncedFiles: [], deletedPaths: [] };
+    return { syncedFiles: [], deletedPaths: [], allPaths: [], totalFiles: 0 };
   }
 }
 
@@ -1270,6 +1392,10 @@ export async function handleDaytonaAction({ action, body = {}, apiKey, apiUrl, g
       sandboxId: safeBody?.sandboxId,
       projectId: body?.projectId,
       files: body?.files,
+      deletedPaths: body?.deletedPaths,
+      preserveVmFiles: Boolean(body?.preserveVmFiles),
+      githubProject: body?.githubProject || null,
+      githubToken: githubToken || body?.githubToken || '',
       port: body?.port || 5173,
       apiKey: cfg.apiKey,
       apiUrl: cfg.apiUrl,
@@ -1347,12 +1473,13 @@ export async function handleDaytonaAction({ action, body = {}, apiKey, apiUrl, g
       signal,
     });
 
-    let syncedBack = { syncedFiles: [], deletedPaths: [] };
+    let syncedBack = { syncedFiles: [], deletedPaths: [], allPaths: [], totalFiles: 0 };
     if (body?.syncBack !== false && shouldSyncBackAfterCommand(rawCmd)) {
       syncedBack = await extractWorkspaceDiffFromDaytona({
         sandboxId: sb.id,
         toolboxBaseUrl: out.toolboxBaseUrl,
         knownPaths: Array.isArray(body?.knownPaths) ? body.knownPaths : [],
+        isVmBacked: Boolean(body?.isVmBacked),
         apiKey: cfg.apiKey,
         apiUrl: cfg.apiUrl,
         signal,
@@ -1368,6 +1495,7 @@ export async function handleDaytonaAction({ action, body = {}, apiKey, apiUrl, g
         output: sanitizeSecretOutput(out.output, githubToken),
         syncedFiles: syncedBack.syncedFiles,
         deletedPaths: syncedBack.deletedPaths,
+        ...(syncedBack.allPaths?.length ? { allPaths: syncedBack.allPaths, totalFiles: syncedBack.totalFiles } : {}),
       },
     };
   }
@@ -1672,13 +1800,14 @@ export async function handleDaytonaExecStream({
     if (fullOutput) sendEvent('chunk', { text: fullOutput });
   }
 
-  let syncedBack = { syncedFiles: [], deletedPaths: [] };
+  let syncedBack = { syncedFiles: [], deletedPaths: [], allPaths: [], totalFiles: 0 };
   if (body?.syncBack !== false && shouldSyncBackAfterCommand(rawCmd)) {
     sendEvent('status', { message: 'Menyinkronkan perubahan VM ke Workspace...' });
     syncedBack = await extractWorkspaceDiffFromDaytona({
       sandboxId: sb.id,
       toolboxBaseUrl: lastToolbox,
       knownPaths: Array.isArray(body?.knownPaths) ? body.knownPaths : [],
+      isVmBacked: Boolean(body?.isVmBacked),
       apiKey: cfg.apiKey,
       apiUrl: cfg.apiUrl,
       signal,
@@ -1692,5 +1821,6 @@ export async function handleDaytonaExecStream({
     output: fullOutput,
     syncedFiles: syncedBack.syncedFiles,
     deletedPaths: syncedBack.deletedPaths,
+    ...(syncedBack.allPaths?.length ? { allPaths: syncedBack.allPaths, totalFiles: syncedBack.totalFiles } : {}),
   });
 }

@@ -10,7 +10,7 @@ import {
   hydrateKeyCooldowns,
   recordKeyCooldown,
 } from './_cooldown.js';
-import { ensureDaytonaSandbox, execDaytonaCommand, deployAndPreviewDaytona, syncFilesToDaytona, cloneGitHubIntoDaytona, readDaytonaFile, searchDaytonaFiles, listDaytonaTree } from './_daytona.js';
+import { ensureDaytonaSandbox, execDaytonaCommand, deployAndPreviewDaytona, syncFilesToDaytona, cloneGitHubIntoDaytona, readDaytonaFile, writeDaytonaFile, deleteDaytonaFile, searchDaytonaFiles, listDaytonaTree } from './_daytona.js';
 import {
   DEVICE_AGENT_SKILL,
   DEVICE_TOOL_DECLARATIONS,
@@ -30,13 +30,15 @@ const EMERGENT_AGENT_SKILL = [
   '   - Setelah memanggil `emergent_ask_clarification`, HENTIKAN pemanggilan tool build di giliran ini. Berikan pengantar singkat dan persilakan user memilih opsi atau mengisi input pada kartu interaktif.',
   '   - LEWATI Langkah 0 dan langsung ke Langkah 1 jika: user baru saja menjawab klarifikasi, memberi spesifikasi file-level yang sangat detail, meminta perbaikan bug/error, atau berkata "langsung buat / pakai rekomendasi AI".',
   '1. PLANNING: Di awal pembangunan/perubahan kode, WAJIB panggil `emergent_set_plan` dengan judul proyek, ringkasan arsitektur, stack, dan 3-6 task konkret.',
-  '2. INSPECT: Jika workspace sudah memiliki file (atau GitHub repo terhubung), panggil `workspace_list_files` / `workspace_read_file` sebelum mengubah. Jika GitHub repo terhubung dan Daytona aktif, kamu bisa memanggil `sandbox_clone_github` untuk meng-clone repo langsung ke Daytona VM & Workspace.',
-  '3. BUILD MODULAR: Buat & edit file lewat `workspace_write_file` atau `workspace_patch_file`.',
-  '   - Untuk app React interaktif: gunakan entry src/App.tsx + pecah komponen ke src/components/... + CSS di src/styles.css.',
-  '   - Agar langsung berjalan mulus di Live Preview browser, gunakan hanya React (react, react-dom), Tailwind CSS classes, dan ikon dari lucide-react.',
-  '   - Untuk web HTML murni: gunakan index.html, styles.css, dan app.js.',
+  '2. INSPECT & PROYEK BESAR (VM-BACKED):',
+  '   - Pada proyek besar / repo GitHub yang di-clone ke Daytona, editor UI hanya memuat 40 file prioritas awal sementara SELURUH proyek ada di Daytona VM / `vmFileTree`.',
+  '   - JANGAN pernah berasumsi proyek hanya punya 40 file! Selalu panggil `workspace_list_files`, `workspace_search`, dan `workspace_read_file` untuk menelusuri & membaca file apa pun (file ke-41 dst. otomatis diambil utuh dari Daytona VM atau GitHub).',
+  '   - Jika GitHub repo terhubung dan belum di-clone ke Daytona VM, panggil `sandbox_clone_github`.',
+  '3. BUILD MODULAR: Buat & edit file lewat `workspace_write_file` atau `workspace_patch_file` (perubahan otomatis disinkronkan per-file ke Daytona VM tanpa menghapus file repo lainnya).',
+  '   - Untuk app React baru dari nol (tanpa package.json / tanpa Daytona): gunakan entry src/App.tsx + komponen di src/components/... dengan React, Tailwind CSS, dan lucide-react agar jalan di Browser Preview.',
+  '   - Untuk repo GitHub existing / Daytona VM: ikuti stack & package.json repo yang ada.',
   '4. PROGRESS TRACKING: Update progres setiap task via `emergent_update_task` (in_progress -> completed).',
-  '5. SELF-VERIFICATION: Sebelum menyusun balasan akhir, WAJIB panggil `workspace_verify_project` untuk mengecek entry point, import lokal, dan bebas placeholder.',
+  '5. SELF-VERIFICATION: Sebelum menyusun balasan akhir, panggil `workspace_verify_project` (dan pada repo VM-backed dengan Daytona aktif, verifikasi dengan `sandbox_run_command` seperti `npx tsc --noEmit` atau `npm run build`).',
   '6. FINAL REPORT & NEXT SUGGESTIONS: Jangan tulis ulang semua isi kode ke chat. Berikan ringkasan elegan fitur, arsitektur file, hasil verifikasi, dan 2-3 saran peningkatan fitur berikutnya (opsional tawarkan opsi lanjutan).',
 ].join('\n');
 
@@ -79,12 +81,38 @@ const DAYTONA_TOOL_DECLARATIONS = [
   },
 ];
 
+function isTruncatedWorkspaceFile(fileObj) {
+  if (!fileObj) return false;
+  if (fileObj.truncated === true) return true;
+  const txt = String(fileObj.content || '');
+  return (
+    txt.includes('// [Dipangkas dari snapshot karena payload besar') ||
+    txt.includes('// ...[dipotong untuk hemat payload') ||
+    txt.includes('// ...[dipotong — gunakan workspace_read_file')
+  );
+}
+
 async function executeDaytonaAgentTool({ name, args, workspaceState, daytonaConfig, githubProject, githubToken, sendEvent, signal }) {
   try {
     if (!daytonaConfig?.apiKey) {
       return { ok: false, summary: 'DAYTONA_API_KEY belum diset', response: { error: 'DAYTONA_API_KEY missing' } };
     }
-    const fileEntries = Object.values(workspaceState.files || {}).map((f) => ({ path: f.path, content: f.content }));
+    const isVmBacked = Boolean(
+      workspaceState.vmBacked ||
+        (Array.isArray(workspaceState.vmFileTree) && workspaceState.vmFileTree.length > 0)
+    );
+    const getSyncableEntries = () => {
+      if (isVmBacked) {
+        const dirtySet = workspaceState.dirtyPaths instanceof Set ? workspaceState.dirtyPaths : new Set();
+        return Array.from(dirtySet)
+          .map((p) => workspaceState.files?.[p])
+          .filter((f) => f && !isTruncatedWorkspaceFile(f))
+          .map((f) => ({ path: f.path, content: f.content }));
+      }
+      return Object.values(workspaceState.files || {})
+        .filter((f) => f && !isTruncatedWorkspaceFile(f))
+        .map((f) => ({ path: f.path, content: f.content }));
+    };
 
     if (name === 'sandbox_clone_github') {
       const owner = String(args?.owner || githubProject?.owner || '').trim();
@@ -102,12 +130,14 @@ async function executeDaytonaAgentTool({ name, args, workspaceState, daytonaConf
         branch,
         githubToken: githubToken || '',
         autoStart: Boolean(args?.autoStart),
-        maxWorkspaceFiles: 200,
+        maxWorkspaceFiles: 40,
         apiKey: daytonaConfig.apiKey,
         apiUrl: daytonaConfig.apiUrl,
         signal,
       });
       if (out.sandboxId) workspaceState.daytonaSandboxId = out.sandboxId;
+      workspaceState.vmBacked = true;
+      if (workspaceState.dirtyPaths instanceof Set) workspaceState.dirtyPaths.clear();
       const clonedFiles = Array.isArray(out.files) ? out.files : [];
       for (const f of clonedFiles) {
         const p = normWsPath(f.path);
@@ -132,7 +162,7 @@ async function executeDaytonaAgentTool({ name, args, workspaceState, daytonaConf
       }
       return {
         ok: Boolean(out.ok),
-        summary: out.ok ? `Cloned ${owner}/${repo} (${clonedFiles.length} file ke workspace)` : out.message || 'Gagal clone repo',
+        summary: out.ok ? `Cloned ${owner}/${repo} (${out.totalFiles || clonedFiles.length} file di VM, ${clonedFiles.length} di editor)` : out.message || 'Gagal clone repo',
         response: {
           ok: Boolean(out.ok),
           sandboxId: out.sandboxId,
@@ -141,7 +171,7 @@ async function executeDaytonaAgentTool({ name, args, workspaceState, daytonaConf
           branch,
           totalFiles: out.totalFiles,
           importedToWorkspace: clonedFiles.length,
-          ...(Array.isArray(out.skippedFiles) && out.skippedFiles.length > 0 ? { skippedFiles: out.skippedFiles } : {}),
+          note: 'Seluruh file proyek sudah ada di Daytona VM ($HOME/adam-app). Gunakan workspace_list_files / workspace_search / workspace_read_file untuk mengakses file apa pun.',
           previewUrl: out.previewUrl,
           message: out.message,
           output: out.output || out.cloneOutput,
@@ -160,15 +190,21 @@ async function executeDaytonaAgentTool({ name, args, workspaceState, daytonaConf
         signal,
       });
       workspaceState.daytonaSandboxId = sb.id;
-      if (fileEntries.length > 0) {
+      const syncEntries = getSyncableEntries();
+      const delEntries = workspaceState.deletedPaths instanceof Set ? Array.from(workspaceState.deletedPaths) : [];
+      if (syncEntries.length > 0 || delEntries.length > 0) {
         await syncFilesToDaytona({
           sandboxId: sb.id,
-          files: fileEntries,
+          files: syncEntries,
+          deletedPaths: delEntries,
+          allowEmpty: delEntries.length > 0,
+          cleanSrc: false,
           projectId: workspaceState.projectId || '',
           apiKey: daytonaConfig.apiKey,
           apiUrl: daytonaConfig.apiUrl,
           signal,
         });
+        if (workspaceState.dirtyPaths instanceof Set) workspaceState.dirtyPaths.clear();
       }
       const res = await execDaytonaCommand({
         sandboxId: sb.id,
@@ -199,15 +235,24 @@ async function executeDaytonaAgentTool({ name, args, workspaceState, daytonaConf
     if (name === 'sandbox_start_preview') {
       const port = Number(args?.port) || 5173;
       sendEvent('status', { message: `Menyiapkan Daytona VM & menjalankan dev server port ${port}...` });
+      const syncEntries = getSyncableEntries();
+      const delEntries = workspaceState.deletedPaths instanceof Set ? Array.from(workspaceState.deletedPaths) : [];
       const out = await deployAndPreviewDaytona({
         sandboxId: workspaceState.daytonaSandboxId,
         projectId: workspaceState.projectId || '',
-        files: fileEntries,
+        files: syncEntries,
+        deletedPaths: delEntries,
+        preserveVmFiles: isVmBacked,
+        githubProject: githubProject || null,
+        githubToken: githubToken || '',
         port,
         apiKey: daytonaConfig.apiKey,
         apiUrl: daytonaConfig.apiUrl,
         signal,
       });
+      if (out.ok && workspaceState.dirtyPaths instanceof Set) {
+        workspaceState.dirtyPaths.clear();
+      }
       if (out.sandboxId) workspaceState.daytonaSandboxId = out.sandboxId;
       if (out.ok && out.previewUrl) {
         sendEvent('workspace_sandbox', {
@@ -408,7 +453,50 @@ function detectWsLang(p) {
   return 'text';
 }
 
-async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig, signal, sendEvent }) {
+async function fetchFullWorkspaceFileContent(p, { files, workspaceState, daytonaConfig, githubProject, githubToken, startLine, endLine, signal }) {
+  const existing = files[p];
+  if (existing && !isTruncatedWorkspaceFile(existing) && !startLine && !endLine) {
+    return { ok: true, content: existing.content, source: 'workspace' };
+  }
+  if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
+    const vmRes = await readDaytonaFile({
+      sandboxId: workspaceState.daytonaSandboxId,
+      filePath: p,
+      startLine,
+      endLine,
+      apiKey: daytonaConfig.apiKey,
+      apiUrl: daytonaConfig.apiUrl,
+      signal,
+    }).catch((e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+    if (vmRes?.ok && typeof vmRes.content === 'string') {
+      return { ok: true, content: vmRes.content, totalLines: vmRes.totalLines, source: 'daytona-vm' };
+    }
+    if (!existing && vmRes?.error && !githubProject?.owner) {
+      return { ok: false, error: vmRes.error };
+    }
+  }
+  if (githubProject?.owner && githubProject?.repo) {
+    const ghRes = await executeGitHubTool({
+      name: 'github_read_file',
+      args: { path: p, ...(startLine ? { startLine } : {}), ...(endLine ? { endLine } : {}) },
+      githubProject,
+      githubToken,
+      signal,
+    }).catch(() => null);
+    if (ghRes?.ok && typeof ghRes.response?.content === 'string') {
+      return { ok: true, content: ghRes.response.content, totalLines: ghRes.response.totalLines, source: 'github' };
+    }
+  }
+  if (existing && !isTruncatedWorkspaceFile(existing)) {
+    const lines = existing.content.split('\n');
+    const a = startLine ? Math.max(1, Number(startLine)) - 1 : 0;
+    const b = endLine ? Number(endLine) : lines.length;
+    return { ok: true, content: lines.slice(a, b).join('\n'), totalLines: lines.length, source: 'workspace' };
+  }
+  return { ok: false, error: 'File tidak ditemukan di workspace maupun Daytona VM: ' + p };
+}
+
+async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig = null, githubProject = null, githubToken = '', signal, sendEvent }) {
   const files = workspaceState.files;
   try {
     if (name === 'emergent_ask_clarification') {
@@ -511,7 +599,10 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig,
           workspaceState.vmFileTree = treePaths;
         }
       }
-      const mergedSet = new Set([...treePaths, ...Object.keys(files)]);
+      const ghTree = Array.isArray(githubProject?.treePaths) ? githubProject.treePaths : [];
+      const deletedSet = workspaceState.deletedPaths instanceof Set ? workspaceState.deletedPaths : new Set();
+      const mergedSet = new Set([...treePaths, ...ghTree, ...Object.keys(files)]);
+      for (const dp of deletedSet) mergedSet.delete(dp);
       let all = Array.from(mergedSet).sort();
       if (filterDir) all = all.filter((p) => p.startsWith(filterDir + '/') || p === filterDir);
       if (filterQuery) all = all.filter((p) => p.toLowerCase().includes(filterQuery));
@@ -1514,15 +1605,20 @@ export async function runResilientGeminiChat({
   const daytonaConfig = daytonaApiKey
     ? { apiKey: String(daytonaApiKey).trim(), apiUrl: String(daytonaApiUrl || 'https://app.daytona.io/api').trim().replace(/\/+$/, '') }
     : null;
+  const vmTreeInit = Array.isArray(workspaceSnapshot?.vmFileTree) ? [...workspaceSnapshot.vmFileTree] : undefined;
   const workspaceState = {
+    projectId: workspaceSnapshot?.projectId || '',
     files:
       workspaceSnapshot && workspaceSnapshot.files && typeof workspaceSnapshot.files === 'object'
         ? { ...workspaceSnapshot.files }
         : {},
     plan: workspaceSnapshot && workspaceSnapshot.plan ? workspaceSnapshot.plan : null,
     daytonaSandboxId: workspaceSnapshot?.daytonaSandboxId || undefined,
-    vmFileTree: Array.isArray(workspaceSnapshot?.vmFileTree) ? [...workspaceSnapshot.vmFileTree] : undefined,
+    vmBacked: Boolean(workspaceSnapshot?.vmBacked || (vmTreeInit && vmTreeInit.length > 0)),
+    vmFileTree: vmTreeInit,
     vmTotalFiles: typeof workspaceSnapshot?.vmTotalFiles === 'number' ? workspaceSnapshot.vmTotalFiles : undefined,
+    dirtyPaths: new Set(),
+    deletedPaths: new Set(Array.isArray(workspaceSnapshot?.deletedPaths) ? workspaceSnapshot.deletedPaths : []),
   };
   const projectSection = buildProjectSystemSection(githubProject);
   const daytonaSkillHint = isEmergentMode && daytonaConfig

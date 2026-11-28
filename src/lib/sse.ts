@@ -155,6 +155,8 @@ function buildSafeChatPayloadJson(payload: StreamChatPayload): { json: string; b
       const rawFiles = ws.files || {};
 
       const vmTree = Array.isArray(ws.vmFileTree) ? ws.vmFileTree.slice(0, 8000) : undefined;
+      const vmBacked = Boolean(ws.vmBacked || (vmTree && vmTree.length > 0));
+      const deletedPaths = Array.isArray(ws.deletedPaths) && ws.deletedPaths.length > 0 ? ws.deletedPaths : undefined;
       if (mode === 'full') {
         return {
           projectId: ws.projectId,
@@ -162,8 +164,10 @@ function buildSafeChatPayloadJson(payload: StreamChatPayload): { json: string; b
           plan: ws.plan,
           entryPath: ws.entryPath,
           daytonaSandboxId: ws.daytonaSandboxId,
+          vmBacked,
           vmFileTree: vmTree,
           vmTotalFiles: ws.vmTotalFiles,
+          deletedPaths,
         };
       }
 
@@ -175,12 +179,13 @@ function buildSafeChatPayloadJson(payload: StreamChatPayload): { json: string; b
 
       for (const [p, file] of entries) {
         if (mode === 'stubs') {
+          const keepFull = prioritySet.has(p) && file.content.length <= 8_000;
           compactFiles[p] = {
             ...file,
-            content:
-              prioritySet.has(p) && file.content.length <= 8_000
-                ? file.content
-                : '// [Dipangkas dari snapshot karena payload besar — gunakan workspace_read_file untuk membaca]',
+            ...(keepFull ? {} : { truncated: true }),
+            content: keepFull
+              ? file.content
+              : '// [Dipangkas dari snapshot karena payload besar — gunakan workspace_read_file untuk membaca]',
           };
           continue;
         }
@@ -191,6 +196,7 @@ function buildSafeChatPayloadJson(payload: StreamChatPayload): { json: string; b
             file.content.length > cap
               ? {
                   ...file,
+                  truncated: true,
                   content: `${file.content.slice(0, cap)}\n// ...[dipotong untuk hemat payload — baca penuh via workspace_read_file]`,
                 }
               : file;
@@ -203,6 +209,7 @@ function buildSafeChatPayloadJson(payload: StreamChatPayload): { json: string; b
           file.content.length > cap
             ? {
                 ...file,
+                truncated: true,
                 content: `${file.content.slice(0, cap)}\n// ...[dipotong — gunakan workspace_read_file untuk isi penuh]`,
               }
             : file;
@@ -214,8 +221,10 @@ function buildSafeChatPayloadJson(payload: StreamChatPayload): { json: string; b
         plan: ws.plan,
         entryPath: ws.entryPath,
         daytonaSandboxId: ws.daytonaSandboxId,
+        vmBacked,
         vmFileTree: vmTree,
         vmTotalFiles: ws.vmTotalFiles,
+        deletedPaths,
       };
     };
 
