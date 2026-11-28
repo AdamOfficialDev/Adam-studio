@@ -62,7 +62,7 @@ export function parseRepoSlug(input) {
   return null;
 }
 
-export async function fetchGitHubRawFile(owner, repo, branch, filePath, token, signal, maxChars = 45000) {
+export async function fetchGitHubRawFile(owner, repo, branch, filePath, token, signal, maxChars = 0) {
   const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
   const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
     repo
@@ -72,7 +72,7 @@ export async function fetchGitHubRawFile(owner, repo, branch, filePath, token, s
   const onParentAbort = () => timeoutController.abort();
   if (signal?.aborted) timeoutController.abort();
   else signal?.addEventListener('abort', onParentAbort, { once: true });
-  const timer = setTimeout(() => timeoutController.abort(), 12_000);
+  const timer = setTimeout(() => timeoutController.abort(), 20_000);
 
   try {
     const res = await fetch(url, {
@@ -81,7 +81,7 @@ export async function fetchGitHubRawFile(owner, repo, branch, filePath, token, s
     });
     if (!res.ok) return null;
     const text = await res.text();
-    return text.slice(0, maxChars);
+    return maxChars > 0 ? text.slice(0, maxChars) : text;
   } catch {
     return null;
   } finally {
@@ -132,8 +132,10 @@ export async function cloneGitHubRepoFiles({
   repo,
   branch = 'main',
   token,
-  maxFiles = 120,
-  maxChars = 120000,
+  offset = 0,
+  maxFiles = 0,
+  maxFileBytes = 2_000_000,
+  maxBatchBytes = 3_000_000,
   prefix = '',
   signal,
 }) {
@@ -154,11 +156,15 @@ export async function cloneGitHubRepoFiles({
   ]);
 
   const cleanPrefix = String(prefix || '').trim().replace(/^\/+/, '').toLowerCase();
+  const skippedLargeFiles = [];
   const allBlobs = (Array.isArray(treeJson.tree) ? treeJson.tree : [])
     .filter((item) => {
       if (item.type !== 'blob' || !item.path || IGNORED_PATH_REGEX.test(item.path)) return false;
-      if (typeof item.size === 'number' && item.size > 160_000) return false;
       if (cleanPrefix && !item.path.toLowerCase().startsWith(cleanPrefix)) return false;
+      if (typeof item.size === 'number' && maxFileBytes > 0 && item.size > maxFileBytes) {
+        skippedLargeFiles.push(item.path);
+        return false;
+      }
       return true;
     })
     .map((item) => ({ path: item.path, size: item.size || 0 }));
@@ -170,33 +176,59 @@ export async function cloneGitHubRepoFiles({
     return a.path.localeCompare(b.path);
   });
 
-  const limit = Math.min(Math.max(1, Number(maxFiles) || 120), 200);
-  const targets = sorted.slice(0, limit);
+  const parsedLimit = Number(maxFiles);
+  const targets = parsedLimit > 0 ? sorted.slice(0, parsedLimit) : sorted;
+  const startOffset = Math.max(0, Math.min(Number(offset) || 0, targets.length));
+
+  const encoder = new TextEncoder();
   const files = [];
   const concurrency = 10;
+  let batchBytes = 0;
+  let cursor = startOffset;
+  let stoppedForPayloadLimit = false;
 
-  for (let i = 0; i < targets.length; i += concurrency) {
-    const batch = targets.slice(i, i + concurrency);
+  while (cursor < targets.length && !stoppedForPayloadLimit) {
+    const slice = targets.slice(cursor, cursor + concurrency);
     const results = await Promise.all(
-      batch.map(async (item) => {
-        const raw = await fetchGitHubRawFile(owner, repo, branch, item.path, token, signal, maxChars);
+      slice.map(async (item) => {
+        const raw = await fetchGitHubRawFile(owner, repo, branch, item.path, token, signal, 0);
         if (raw === null) return null;
         return { path: item.path, content: raw };
       })
     );
-    for (const r of results) {
-      if (r) files.push(r);
+
+    for (let j = 0; j < slice.length; j++) {
+      const r = results[j];
+      if (!r) {
+        cursor++;
+        continue;
+      }
+      const approxBytes = encoder.encode(r.content).byteLength + r.path.length + 64;
+      if (files.length > 0 && maxBatchBytes > 0 && batchBytes + approxBytes > maxBatchBytes) {
+        stoppedForPayloadLimit = true;
+        break;
+      }
+      files.push(r);
+      batchBytes += approxBytes;
+      cursor++;
     }
   }
+
+  const nextOffset = cursor;
+  const hasMore = nextOffset < targets.length;
 
   return {
     owner,
     repo,
     branch,
     commitSha: commitSha || undefined,
-    totalFiles: allBlobs.length,
+    totalFiles: targets.length,
     importedCount: files.length,
-    skippedCount: Math.max(0, allBlobs.length - files.length),
+    offset: startOffset,
+    nextOffset,
+    hasMore,
+    skippedLargeFiles,
+    skippedCount: skippedLargeFiles.length,
     files,
   };
 }
@@ -731,7 +763,7 @@ export async function handleGitHubAction({ action, body, token }) {
       .filter((item) => item.type === 'blob' && item.path && !IGNORED_PATH_REGEX.test(item.path))
       .map((item) => ({ path: item.path, size: item.size || 0 }));
 
-    const treePaths = allBlobs.slice(0, 600).map((b) => b.path);
+    const treePaths = allBlobs.map((b) => b.path);
     const priorityFiles = [
       'package.json',
       'README.md',
@@ -750,7 +782,7 @@ export async function handleGitHubAction({ action, body, token }) {
         : priorityFiles.filter((p) => treePaths.includes(p));
     const pinnedFiles = [];
     for (const p of autoCandidates.slice(0, 4)) {
-      const content = await fetchGitHubRawFile(owner, repo, branch, p, token);
+      const content = await fetchGitHubRawFile(owner, repo, branch, p, token, undefined, 4500);
       if (content) {
         const trimmed = content.slice(0, 4500);
         pinnedFiles.push({
@@ -815,7 +847,8 @@ export async function handleGitHubAction({ action, body, token }) {
       repo,
       branch,
       token,
-      maxFiles: body?.maxFiles || 120,
+      offset: body?.offset || 0,
+      maxFiles: body?.maxFiles || 0,
       prefix: body?.prefix || '',
     });
     return { status: 200, payload: { ok: true, ...cloned } };
@@ -892,7 +925,7 @@ export async function handleGitHubAction({ action, body, token }) {
       .filter((item) => item.type === 'blob' && item.path && !IGNORED_PATH_REGEX.test(item.path))
       .map((item) => ({ path: item.path, size: item.size || 0 }));
 
-    const treePaths = allBlobs.slice(0, 600).map((b) => b.path);
+    const treePaths = allBlobs.map((b) => b.path);
     const validPinnedPaths = (Array.isArray(pinnedPaths) ? pinnedPaths : [])
       .filter((p) => typeof p === 'string' && treePaths.includes(p))
       .slice(0, 15);

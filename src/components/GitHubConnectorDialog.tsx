@@ -86,6 +86,7 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
   const [agenticToolsEnabled, setAgenticToolsEnabled] = useState(true);
   const [applying, setApplying] = useState(false);
   const [cloningWorkspace, setCloningWorkspace] = useState(false);
+  const [cloneProgress, setCloneProgress] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -346,26 +347,45 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
         }
       }
 
-      const cloneRes = await fetch('/api/github', {
-        method: 'POST',
-        headers: makeHeaders(tokenDraft.trim()),
-        body: JSON.stringify({
-          action: 'clone-to-workspace',
-          owner: loadedProject.owner,
-          repo: loadedProject.repo,
-          branch: loadedProject.branch,
-          maxFiles: 120,
-        }),
-      });
-      const cloneData = (await cloneRes.json()) as {
-        ok?: boolean;
-        message?: string;
-        commitSha?: string;
-        files?: Array<{ path: string; content: string }>;
-      };
-      if (!cloneRes.ok || !cloneData.ok || !Array.isArray(cloneData.files)) {
-        setErrorMsg(cloneData.message || 'Gagal meng-clone file repo ke Emergent Workspace.');
-        return;
+      const allClonedFiles: Array<{ path: string; content: string }> = [];
+      let latestCommitSha = loadedProject.commitSha;
+      let offset = 0;
+      let hasMore = true;
+
+      while (hasMore) {
+        const cloneRes = await fetch('/api/github', {
+          method: 'POST',
+          headers: makeHeaders(tokenDraft.trim()),
+          body: JSON.stringify({
+            action: 'clone-to-workspace',
+            owner: loadedProject.owner,
+            repo: loadedProject.repo,
+            branch: loadedProject.branch,
+            offset,
+          }),
+        });
+        const cloneData = (await cloneRes.json()) as {
+          ok?: boolean;
+          message?: string;
+          commitSha?: string;
+          totalFiles?: number;
+          nextOffset?: number;
+          hasMore?: boolean;
+          files?: Array<{ path: string; content: string }>;
+        };
+        if (!cloneRes.ok || !cloneData.ok || !Array.isArray(cloneData.files)) {
+          setErrorMsg(cloneData.message || 'Gagal meng-clone file repo ke Emergent Workspace.');
+          return;
+        }
+        if (cloneData.commitSha) latestCommitSha = cloneData.commitSha;
+        allClonedFiles.push(...cloneData.files);
+
+        const total = cloneData.totalFiles || allClonedFiles.length;
+        const nextOff = typeof cloneData.nextOffset === 'number' ? cloneData.nextOffset : total;
+        setCloneProgress(`${Math.min(nextOff, total)}/${total}`);
+
+        hasMore = Boolean(cloneData.hasMore && nextOff > offset);
+        offset = nextOff;
       }
 
       const finalPinned = selectedPaths
@@ -374,19 +394,20 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
       const now = Date.now();
       const attached: GitHubProjectContext = {
         ...loadedProject,
-        commitSha: cloneData.commitSha ?? loadedProject.commitSha,
+        commitSha: latestCommitSha,
         pinnedFiles: finalPinned,
         agenticToolsEnabled,
         attachedAt: now,
         lastSyncedAt: loadedProject.lastSyncedAt ?? now,
       };
 
-      onCloneToWorkspace(attached, cloneData.files);
+      onCloneToWorkspace(attached, allClonedFiles);
       onOpenChange(false);
     } catch {
       setErrorMsg('Gagal meng-clone repository ke Emergent Workspace.');
     } finally {
       setCloningWorkspace(false);
+      setCloneProgress(null);
     }
   };
   return (
@@ -698,7 +719,7 @@ export const GitHubConnectorDialog = memo(function GitHubConnectorDialog({
                     ) : (
                       <Rocket className="h-3.5 w-3.5 shrink-0" />
                     )}
-                    <span className="truncate">Clone ke Emergent</span>
+                    <span className="truncate">{cloningWorkspace && cloneProgress ? `Cloning ${cloneProgress}...` : 'Clone ke Emergent'}</span>
                   </Button>
                 )}
                 <Button
