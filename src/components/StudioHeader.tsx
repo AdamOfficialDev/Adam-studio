@@ -1029,7 +1029,7 @@ export const StudioHeader = memo(function StudioHeader({
                 Skin: {SKIN_LABELS[skin]}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={onOpenCommandPalette}>
-                <Download className="h-3.5 w-3.5" />
+                <Command className="h-3.5 w-3.5" />
                 Command Palette (Ctrl+K)
               </DropdownMenuItem>
               <DropdownMenuItem onClick={onToggleZenMode} className="sm:hidden">
