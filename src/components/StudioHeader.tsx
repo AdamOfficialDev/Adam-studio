@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Command,
   Cpu,
-  Download,
   Eye,
   FileCode2,
   FileJson,
@@ -41,6 +40,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -132,7 +132,7 @@ function HeaderStreamTelemetry({ onStopStream }: { onStopStream: () => void }) {
   if (!stream) return null;
 
   const statusLabel = stream.statusText
-    ? 'Rotating Key...'
+    ? 'Rotating...'
     : stream.tps > 0
       ? `${stream.tps} tok/s`
       : 'Thinking...';
@@ -153,13 +153,13 @@ function HeaderStreamTelemetry({ onStopStream }: { onStopStream: () => void }) {
           style={{ animationDelay: '340ms' }}
         />
       </span>
-      <span className="hidden font-mono tabular-nums sm:inline">{statusLabel}</span>
+      <span className="sh-at-sm font-mono tabular-nums">{statusLabel}</span>
       <Tooltip>
         <TooltipTrigger asChild>
           <button
             type="button"
             onClick={onStopStream}
-            className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors hover:bg-destructive hover:text-destructive-foreground sm:ml-0.5"
+            className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors hover:bg-destructive hover:text-destructive-foreground"
             aria-label="Hentikan generasi AI"
           >
             <Square className="h-2.5 w-2.5 fill-current" />
@@ -176,7 +176,7 @@ function HeaderStreamProgressLine() {
   if (!stream) return null;
   return (
     <div
-      className="studio-header-stream-bar pointer-events-none absolute inset-x-0 bottom-0 h-[2px]"
+      className="studio-header-stream-bar pointer-events-none h-[2px]"
       aria-hidden="true"
     />
   );
@@ -325,7 +325,7 @@ export const StudioHeader = memo(function StudioHeader({
   const sseLabel = demoMode
     ? 'Demo SSE'
     : hasPoolIssues && keyPoolSummary
-      ? `Pool: ${keyPoolSummary.ready}/${keyPoolSummary.total}`
+      ? `${keyPoolSummary.ready}/${keyPoolSummary.total} Keys`
       : activeKeyPoolCount > 1
         ? `${activeKeyPoolCount} Keys`
         : 'Live SSE';
@@ -338,9 +338,9 @@ export const StudioHeader = memo(function StudioHeader({
         : 'Full History';
 
   return (
-    <header className="studio-header-shell z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-2.5 sm:h-[58px] sm:px-4">
-      {/* LEFT CLUSTER: Mobile Menu + Model Selector Pill + Session Breadcrumb + Live Telemetry */}
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
+    <header className="studio-header-shell z-20 flex h-[54px] shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-border/70 px-2.5 sm:h-[58px] sm:px-3.5">
+      {/* LEFT CLUSTER: Mobile Menu + Model Pill (protected width) + Container-Aware Session Breadcrumb + Live Telemetry */}
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden sm:gap-2">
         {!zenMode && (
           <Button
             type="button"
@@ -354,61 +354,63 @@ export const StudioHeader = memo(function StudioHeader({
           </Button>
         )}
 
-        {/* Flagship Model & Thinking Split-Pill */}
+        {/* Flagship Model & Thinking Split-Pill (never squished to zero width) */}
         <Tooltip>
           <TooltipTrigger asChild>
             <button
               type="button"
               onClick={onOpenModelDialog}
-              className="studio-header-pill group flex h-9 min-w-0 max-w-[215px] items-center gap-2 rounded-xl border border-border/65 pl-1.5 pr-2.5 text-left transition-all hover:border-primary/45 hover:shadow-[0_0_20px_-8px_hsl(var(--primary)/0.55)] active:scale-[0.99] sm:max-w-none"
+              className="studio-header-pill group flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-border/65 pl-1.5 pr-2 text-left transition-all hover:border-primary/45 hover:shadow-[0_0_20px_-8px_hsl(var(--primary)/0.55)] active:scale-[0.99] sm:gap-2 sm:pr-2.5"
             >
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary ring-1 ring-primary/30 transition-transform group-hover:scale-105">
                 <Sparkles className="h-3.5 w-3.5" />
               </span>
-              <span className="truncate text-[13px] font-semibold tracking-tight text-foreground sm:text-sm">
+              <span className="max-w-[115px] truncate text-[13px] font-semibold tracking-tight text-foreground sm:max-w-[165px] sm:text-sm">
                 {currentModelInfo.name}
               </span>
               {currentModelInfo.isNew && (
-                <span className="hidden rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-emerald-400 ring-1 ring-emerald-500/25 sm:inline-flex">
+                <span className="sh-at-lg shrink-0 items-center rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-emerald-400 ring-1 ring-emerald-500/25">
                   New
                 </span>
               )}
               {thinkingEnabled && (
-                <span className="hidden items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary md:inline-flex">
-                  <Brain className="h-2.5 w-2.5" />
-                  <span>{THINKING_LEVEL_META[effectiveThinkingLevel]?.label}</span>
+                <span className="sh-at-md shrink-0 items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary">
+                  <Brain className="h-2.5 w-2.5 shrink-0" />
+                  <span className="sh-at-lg">
+                    {THINKING_LEVEL_META[effectiveThinkingLevel]?.label}
+                  </span>
                 </span>
               )}
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-y-0.5 group-hover:text-foreground" />
             </button>
           </TooltipTrigger>
           <TooltipContent>
-            Ganti Model AI • {currentModelInfo.contextLabel}
+            Ganti Model AI • {currentModelInfo.name} ({currentModelInfo.contextLabel})
             {thinkingEnabled
               ? ` • Thinking: ${THINKING_LEVEL_META[effectiveThinkingLevel]?.label}`
               : ''}
           </TooltipContent>
         </Tooltip>
 
-        {/* Active Session Breadcrumb & Quick Inspector */}
+        {/* Active Session Breadcrumb & Quick Inspector (strictly constrained to remaining flex space) */}
         {activeConversation && (
-          <div className="hidden min-w-0 items-center gap-1.5 lg:flex">
-            <span className="text-border/80 select-none">/</span>
+          <div className="sh-at-lg min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+            <span className="shrink-0 select-none text-border/80">/</span>
             <Popover open={sessionPopoverOpen} onOpenChange={setSessionPopoverOpen}>
               <PopoverTrigger asChild>
                 <button
                   type="button"
-                  className="group flex h-8 max-w-[230px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground xl:max-w-[300px]"
-                  title="Detail & aksi cepat sesi"
+                  className="studio-header-capsule group flex h-8 min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-full border border-border/45 px-2.5 text-xs font-medium text-muted-foreground transition-all hover:border-border/80 hover:bg-accent/70 hover:text-foreground"
+                  title={`${activeConversation.title} — klik untuk detail & aksi sesi`}
                 >
                   {activeConversation.pinned && (
                     <Pin className="h-3 w-3 shrink-0 text-amber-400" />
                   )}
-                  <span className="truncate">{activeConversation.title}</span>
+                  <span className="min-w-0 truncate">{activeConversation.title}</span>
                   {activeConversation.builderMode === 'emergent' && (
                     <Badge
                       variant="secondary"
-                      className="h-4 shrink-0 rounded px-1 text-[9px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/25"
+                      className="sh-at-xl h-4 shrink-0 rounded border border-emerald-500/25 bg-emerald-500/10 px-1 text-[9px] font-semibold text-emerald-400"
                     >
                       IDE
                     </Badge>
@@ -562,17 +564,17 @@ export const StudioHeader = memo(function StudioHeader({
         <HeaderStreamTelemetry onStopStream={onStopStream} />
       </div>
 
-      {/* RIGHT CLUSTER: Grouped Studio Docks + Overflow */}
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      {/* RIGHT CLUSTER: Container-Aware Grouped Studio Docks + Universal Menu */}
+      <div className="flex shrink-0 items-center gap-1.5">
         {!isOnline && (
-          <Badge variant="destructive" className="h-7 gap-1 rounded-full px-2.5 text-[10px]">
+          <Badge variant="destructive" className="h-7 shrink-0 gap-1 rounded-full px-2 text-[10px]">
             <WifiOff className="h-3 w-3" />
-            <span className="hidden sm:inline">Offline</span>
+            <span className="sh-at-md">Offline</span>
           </Badge>
         )}
 
         {/* DOCK 1: Workspace, Device, GitHub, Canvas, Context */}
-        <div className="studio-header-dock flex items-center gap-0.5 rounded-full border border-border/60 p-0.5">
+        <div className="studio-header-dock flex shrink-0 items-center gap-0.5 rounded-full border border-border/60 p-0.5">
           {/* Device Control Center */}
           <Tooltip>
             <TooltipTrigger asChild>
@@ -580,11 +582,12 @@ export const StudioHeader = memo(function StudioHeader({
                 type="button"
                 onClick={onToggleDevicePanel}
                 className={cn(
-                  'hidden h-[30px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-all sm:inline-flex',
+                  'sh-at-sm h-[30px] shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium transition-all',
                   devicePanelOpen
                     ? 'bg-primary/15 text-primary shadow-sm ring-1 ring-primary/35'
                     : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
                 )}
+                aria-label="Device Control Center"
               >
                 <span className="relative flex items-center">
                   <MonitorSmartphone className="h-3.5 w-3.5 text-primary" />
@@ -592,7 +595,7 @@ export const StudioHeader = memo(function StudioHeader({
                     <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-400 ring-1 ring-background" />
                   )}
                 </span>
-                <span className="hidden xl:inline">Device</span>
+                <span className="sh-at-2xl">Device</span>
               </button>
             </TooltipTrigger>
             <TooltipContent>Device Control Center (Desktop & Android)</TooltipContent>
@@ -606,18 +609,18 @@ export const StudioHeader = memo(function StudioHeader({
                   type="button"
                   onClick={onToggleWorkspace}
                   className={cn(
-                    'flex h-[30px] items-center gap-1.5 rounded-full px-2.5 font-mono text-[11px] font-semibold transition-all',
+                    'flex h-[30px] shrink-0 items-center gap-1.5 rounded-full px-2 font-mono text-[11px] font-semibold transition-all sm:px-2.5',
                     workspaceOpen
                       ? 'bg-emerald-500/15 text-emerald-400 shadow-sm ring-1 ring-emerald-500/40'
                       : 'text-emerald-400 hover:bg-emerald-500/10'
                   )}
                 >
-                  <FileCode2 className="h-3.5 w-3.5" />
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0" />
                   <span>
                     {isVmBacked && vmTotalFiles ? vmTotalFiles : workspaceFileCount}
                   </span>
                   {isVmBacked && (
-                    <span className="hidden rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] leading-none sm:inline">
+                    <span className="sh-at-xl rounded bg-emerald-500/20 px-1 py-0.5 text-[9px] leading-none">
                       VM
                     </span>
                   )}
@@ -638,19 +641,25 @@ export const StudioHeader = memo(function StudioHeader({
                 type="button"
                 onClick={onOpenGithubDialog}
                 className={cn(
-                  'hidden h-[30px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-all md:inline-flex',
+                  'sh-at-md h-[30px] shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium transition-all',
                   githubProject
                     ? 'bg-primary/15 text-primary ring-1 ring-primary/30'
                     : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
                 )}
+                aria-label="GitHub Repository"
               >
-                <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-primary" />
-                <span className="max-w-[92px] truncate">
+                <span className="relative flex items-center">
+                  <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  {githubProject && (
+                    <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-primary ring-1 ring-background" />
+                  )}
+                </span>
+                <span className="sh-at-lg max-w-[96px] truncate">
                   {githubProject ? githubProject.repo : 'GitHub'}
                 </span>
                 {githubProject?.branch && (
-                  <span className="hidden items-center gap-0.5 rounded bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground xl:inline-flex">
-                    <GitBranch className="h-2.5 w-2.5" />
+                  <span className="sh-at-2xl items-center gap-0.5 rounded bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    <GitBranch className="h-2.5 w-2.5 shrink-0" />
                     <span className="max-w-[54px] truncate">{githubProject.branch}</span>
                   </span>
                 )}
@@ -670,10 +679,10 @@ export const StudioHeader = memo(function StudioHeader({
                 <button
                   type="button"
                   onClick={onOpenLatestArtifact}
-                  className="hidden h-[30px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/80 sm:inline-flex"
+                  className="sh-at-md h-[30px] shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent/80"
                 >
                   <Layers className="h-3.5 w-3.5 text-primary" />
-                  <span>Canvas</span>
+                  <span className="sh-at-xl">Canvas</span>
                   <span className="rounded-full bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-primary">
                     {conversationArtifactsCount}
                   </span>
@@ -689,7 +698,7 @@ export const StudioHeader = memo(function StudioHeader({
               <button
                 type="button"
                 onClick={onOpenImportDialog}
-                className="hidden h-[30px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground xl:inline-flex"
+                className="sh-at-2xl h-[30px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
               >
                 <FileUp className="h-3.5 w-3.5 text-primary" />
                 <span>Import</span>
@@ -705,7 +714,7 @@ export const StudioHeader = memo(function StudioHeader({
                 <button
                   type="button"
                   className={cn(
-                    'flex h-[30px] items-center gap-1.5 rounded-full px-2 text-[11px] font-medium transition-all sm:px-2.5',
+                    'flex h-[30px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[11px] font-medium transition-all sm:px-2.5',
                     isContextOverFreeTier
                       ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/45 hover:bg-amber-500/25'
                       : activeConversation.compactedContext
@@ -721,7 +730,7 @@ export const StudioHeader = memo(function StudioHeader({
                   />
                   <span className="font-mono tabular-nums">
                     {(contextTokenEstimate / 1000).toFixed(1)}k
-                    <span className="hidden md:inline"> ctx</span>
+                    <span className="sh-at-xl ml-0.5">ctx</span>
                   </span>
                 </button>
               </PopoverTrigger>
@@ -794,17 +803,17 @@ export const StudioHeader = memo(function StudioHeader({
         </div>
 
         {/* DOCK 2: Command Palette, Live SSE / Key Pool, Theme Skin, Zen, Overflow */}
-        <div className="flex items-center gap-1">
-          {/* Quick Command Trigger (Desktop Wide) */}
+        <div className="flex shrink-0 items-center gap-1">
+          {/* Quick Command Trigger */}
           <Tooltip>
             <TooltipTrigger asChild>
               <button
                 type="button"
                 onClick={onOpenCommandPalette}
-                className="studio-header-pill hidden h-8 items-center gap-2 rounded-full border border-border/60 px-2.5 text-xs text-muted-foreground transition-all hover:border-primary/40 hover:text-foreground xl:inline-flex"
+                className="studio-header-pill sh-at-xl h-8 shrink-0 items-center gap-1.5 rounded-full border border-border/60 px-2.5 text-xs text-muted-foreground transition-all hover:border-primary/40 hover:text-foreground"
               >
-                <Search className="h-3.5 w-3.5" />
-                <span>Quick</span>
+                <Search className="h-3.5 w-3.5 shrink-0" />
+                <span className="sh-at-2xl">Quick</span>
                 <kbd className="inline-flex items-center gap-0.5 rounded border border-border/70 bg-background/70 px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
                   <Command className="h-2.5 w-2.5" />K
                 </kbd>
@@ -820,15 +829,16 @@ export const StudioHeader = memo(function StudioHeader({
                 type="button"
                 onClick={onOpenSettings}
                 className={cn(
-                  'studio-header-pill hidden h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-all sm:inline-flex',
+                  'studio-header-pill sh-at-sm h-8 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-medium transition-all',
                   hasInvalidKeys
                     ? 'border-rose-500/45 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
                     : hasPoolIssues
                       ? 'border-amber-500/45 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
                       : 'border-border/60 text-muted-foreground hover:border-primary/40 hover:text-foreground'
                 )}
+                aria-label={`Status koneksi: ${sseLabel}`}
               >
-                <span className="relative flex h-2 w-2">
+                <span className="relative flex h-2 w-2 shrink-0">
                   {!demoMode && !hasInvalidKeys && !hasPoolIssues && (
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-70" />
                   )}
@@ -845,7 +855,12 @@ export const StudioHeader = memo(function StudioHeader({
                     )}
                   />
                 </span>
-                <span className={cn(hasPoolIssues && 'font-mono text-[11px] font-semibold')}>
+                <span
+                  className={cn(
+                    'sh-at-md whitespace-nowrap',
+                    hasPoolIssues && 'font-mono text-[11px] font-semibold'
+                  )}
+                >
                   {sseLabel}
                 </span>
               </button>
@@ -869,7 +884,7 @@ export const StudioHeader = memo(function StudioHeader({
                 variant="ghost"
                 size="icon"
                 onClick={onCycleSkin}
-                className="hidden h-8 w-8 rounded-full border border-transparent hover:border-border/60 hover:bg-card/80 md:inline-flex"
+                className="sh-at-lg h-8 w-8 shrink-0 rounded-full border border-transparent hover:border-border/60 hover:bg-card/80"
                 aria-label="Ganti tema visual"
               >
                 <span className="relative flex items-center justify-center">
@@ -895,7 +910,7 @@ export const StudioHeader = memo(function StudioHeader({
                 size="icon"
                 onClick={onToggleZenMode}
                 className={cn(
-                  'hidden h-8 w-8 rounded-full sm:inline-flex',
+                  'sh-at-md h-8 w-8 shrink-0 rounded-full',
                   zenMode && 'border border-primary/40 bg-primary/15 text-primary'
                 )}
                 aria-label="Zen Focus Mode"
@@ -910,7 +925,7 @@ export const StudioHeader = memo(function StudioHeader({
             <TooltipContent>Zen Focus Mode (Ctrl+\)</TooltipContent>
           </Tooltip>
 
-          {/* Rich Categorized Studio Menu */}
+          {/* Rich Categorized Studio Menu (Universal Fallback across all container widths) */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -918,7 +933,7 @@ export const StudioHeader = memo(function StudioHeader({
                 variant="ghost"
                 size="icon"
                 className={cn(
-                  'studio-header-pill relative h-8 w-8 rounded-full border border-border/60 sm:h-8 sm:w-8',
+                  'studio-header-pill relative h-8 w-8 shrink-0 rounded-full border border-border/60',
                   needRefresh && 'border-emerald-500/50 text-emerald-400'
                 )}
                 aria-label="Menu studio"
@@ -932,9 +947,11 @@ export const StudioHeader = memo(function StudioHeader({
             <DropdownMenuContent align="end" className="w-64 p-1.5">
               {/* Mini Studio Status Card inside Dropdown */}
               <div className="mb-1.5 rounded-xl border border-border/60 bg-muted/40 px-2.5 py-2">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-semibold text-foreground">{currentModelInfo.name}</span>
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="truncate font-semibold text-foreground">
+                    {currentModelInfo.name}
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground">
                     <span className={cn('h-1.5 w-1.5 rounded-full', SKIN_SWATCH[skin])} />
                     {SKIN_LABELS[skin]}
                   </span>
@@ -949,46 +966,34 @@ export const StudioHeader = memo(function StudioHeader({
                 </div>
               </div>
 
-              <div className="sm:hidden">
-                <DropdownMenuItem onClick={onToggleDevicePanel}>
-                  <MonitorSmartphone className="h-3.5 w-3.5 text-primary" />
-                  Device Control Center
+              <DropdownMenuLabel className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Workspace & Tools
+              </DropdownMenuLabel>
+              <DropdownMenuItem onClick={onToggleDevicePanel}>
+                <MonitorSmartphone className="h-3.5 w-3.5 text-primary" />
+                Device Control Center
+              </DropdownMenuItem>
+              {workspaceFileCount > 0 && (
+                <DropdownMenuItem onClick={onToggleWorkspace}>
+                  <FileCode2 className="h-3.5 w-3.5 text-emerald-400" />
+                  Emergent IDE ({isVmBacked && vmTotalFiles ? vmTotalFiles : workspaceFileCount}{' '}
+                  files)
                 </DropdownMenuItem>
-                {conversationArtifactsCount > 0 && (
-                  <DropdownMenuItem onClick={onOpenLatestArtifact}>
-                    <Eye className="h-3.5 w-3.5 text-primary" />
-                    Buka Canvas ({conversationArtifactsCount})
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem onClick={onOpenGithubDialog}>
-                  <FolderGit2 className="h-3.5 w-3.5 text-primary" />
-                  {githubProject ? `GitHub: ${githubProject.repo}` : 'Hubungkan GitHub'}
+              )}
+              {conversationArtifactsCount > 0 && (
+                <DropdownMenuItem onClick={onOpenLatestArtifact}>
+                  <Eye className="h-3.5 w-3.5 text-primary" />
+                  Buka Canvas ({conversationArtifactsCount})
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={onOpenSettings}>
-                  <Radio
-                    className={cn(
-                      'h-3.5 w-3.5',
-                      demoMode
-                        ? 'text-amber-500'
-                        : hasInvalidKeys
-                          ? 'text-rose-400'
-                          : hasPoolIssues
-                            ? 'text-amber-400'
-                            : 'text-emerald-500'
-                    )}
-                  />
-                  Status: {sseLabel}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </div>
-
-              <div className="hidden sm:block md:hidden">
-                <DropdownMenuItem onClick={onOpenGithubDialog}>
-                  <FolderGit2 className="h-3.5 w-3.5 text-primary" />
-                  {githubProject ? `GitHub: ${githubProject.repo}` : 'Hubungkan GitHub'}
-                </DropdownMenuItem>
-              </div>
-
+              )}
+              <DropdownMenuItem onClick={onOpenGithubDialog}>
+                <FolderGit2 className="h-3.5 w-3.5 text-primary" />
+                <span className="truncate">
+                  {githubProject
+                    ? `GitHub: ${githubProject.repo}`
+                    : 'Hubungkan GitHub'}
+                </span>
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={onOpenImportDialog}>
                 <FileUp className="h-3.5 w-3.5 text-primary" />
                 Import Konteks (.json / .md)
@@ -999,6 +1004,44 @@ export const StudioHeader = memo(function StudioHeader({
                   Context Window Manager
                 </DropdownMenuItem>
               )}
+
+              <DropdownMenuSeparator />
+
+              <DropdownMenuLabel className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                View & System
+              </DropdownMenuLabel>
+              <DropdownMenuItem onClick={onOpenCommandPalette}>
+                <Command className="h-3.5 w-3.5 text-primary" />
+                Command Palette (Ctrl+K)
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onCycleSkin}>
+                <Palette className="h-3.5 w-3.5" />
+                Skin: {SKIN_LABELS[skin]}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onToggleZenMode}>
+                {zenMode ? (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                )}
+                {zenMode ? 'Keluar Zen Focus' : 'Zen Focus Mode'}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onOpenSettings}>
+                <Radio
+                  className={cn(
+                    'h-3.5 w-3.5',
+                    demoMode
+                      ? 'text-amber-500'
+                      : hasInvalidKeys
+                        ? 'text-rose-400'
+                        : hasPoolIssues
+                          ? 'text-amber-400'
+                          : 'text-emerald-500'
+                  )}
+                />
+                Status: {sseLabel}
+              </DropdownMenuItem>
+
               {!isStandalone && (
                 <DropdownMenuItem onClick={onInstallApp}>
                   <MonitorDown className="h-3.5 w-3.5 text-primary" />
@@ -1021,25 +1064,6 @@ export const StudioHeader = memo(function StudioHeader({
                   {pwaChecking ? 'Memeriksa Update PWA...' : 'Cek Update PWA'}
                 </DropdownMenuItem>
               )}
-
-              <DropdownMenuSeparator />
-
-              <DropdownMenuItem onClick={onCycleSkin}>
-                <Palette className="h-3.5 w-3.5" />
-                Skin: {SKIN_LABELS[skin]}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onOpenCommandPalette}>
-                <Download className="h-3.5 w-3.5" />
-                Command Palette (Ctrl+K)
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onToggleZenMode} className="sm:hidden">
-                {zenMode ? (
-                  <Minimize2 className="h-3.5 w-3.5" />
-                ) : (
-                  <Maximize2 className="h-3.5 w-3.5" />
-                )}
-                {zenMode ? 'Keluar Zen Focus' : 'Zen Focus Mode'}
-              </DropdownMenuItem>
 
               {activeConversation && (
                 <>
