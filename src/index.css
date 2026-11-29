@@ -972,7 +972,10 @@ html[data-skin='paper'] .studio-header-dock {
 }
 
 .studio-header-stream-bar {
-  position: relative;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   overflow: hidden;
   background-color: hsl(var(--primary) / 0.16);
 }

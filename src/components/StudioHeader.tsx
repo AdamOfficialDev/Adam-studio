@@ -580,7 +580,7 @@ export const StudioHeader = memo(function StudioHeader({
                 type="button"
                 onClick={onToggleDevicePanel}
                 className={cn(
-                  'hidden h-7.5 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-all sm:inline-flex',
+                  'hidden h-[30px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-all sm:inline-flex',
                   devicePanelOpen
                     ? 'bg-primary/15 text-primary shadow-sm ring-1 ring-primary/35'
                     : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
@@ -606,7 +606,7 @@ export const StudioHeader = memo(function StudioHeader({
                   type="button"
                   onClick={onToggleWorkspace}
                   className={cn(
-                    'flex h-7.5 items-center gap-1.5 rounded-full px-2.5 font-mono text-[11px] font-semibold transition-all',
+                    'flex h-[30px] items-center gap-1.5 rounded-full px-2.5 font-mono text-[11px] font-semibold transition-all',
                     workspaceOpen
                       ? 'bg-emerald-500/15 text-emerald-400 shadow-sm ring-1 ring-emerald-500/40'
                       : 'text-emerald-400 hover:bg-emerald-500/10'
@@ -638,9 +638,9 @@ export const StudioHeader = memo(function StudioHeader({
                 type="button"
                 onClick={onOpenGithubDialog}
                 className={cn(
-                  'hidden h-7.5 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-all md:inline-flex',
+                  'hidden h-[30px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-all md:inline-flex',
                   githubProject
-                    ? 'bg-primary/12 text-primary ring-1 ring-primary/30'
+                    ? 'bg-primary/15 text-primary ring-1 ring-primary/30'
                     : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
                 )}
               >
@@ -670,7 +670,7 @@ export const StudioHeader = memo(function StudioHeader({
                 <button
                   type="button"
                   onClick={onOpenLatestArtifact}
-                  className="hidden h-7.5 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/80 sm:inline-flex"
+                  className="hidden h-[30px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/80 sm:inline-flex"
                 >
                   <Layers className="h-3.5 w-3.5 text-primary" />
                   <span>Canvas</span>
@@ -689,7 +689,7 @@ export const StudioHeader = memo(function StudioHeader({
               <button
                 type="button"
                 onClick={onOpenImportDialog}
-                className="hidden h-7.5 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground xl:inline-flex"
+                className="hidden h-[30px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground xl:inline-flex"
               >
                 <FileUp className="h-3.5 w-3.5 text-primary" />
                 <span>Import</span>
@@ -709,7 +709,7 @@ export const StudioHeader = memo(function StudioHeader({
                     isContextOverFreeTier
                       ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/45 hover:bg-amber-500/25'
                       : activeConversation.compactedContext
-                        ? 'bg-emerald-500/12 text-emerald-400 ring-1 ring-emerald-500/35 hover:bg-emerald-500/20'
+                        ? 'bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/35 hover:bg-emerald-500/20'
                         : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground'
                   )}
                   title="Telemetry Context Window"
