@@ -2104,7 +2104,6 @@ export default function App() {
               currentModelInfo={currentModelInfo}
               thinkingEnabled={thinkingEnabled}
               effectiveThinkingLevel={effectiveThinkingLevel}
-              onOpenModelDialog={() => setModelDialogOpen(true)}
               activeConversation={activeConversation}
               onRenameConversation={handleRenameConversation}
               onTogglePinConversation={handleTogglePinConversation}
@@ -2484,6 +2483,7 @@ export default function App() {
               setDevicePanelOpen(true);
             }}
             connectedDeviceName={selectedDeviceId ? 'Device' : null}
+            onOpenModelDialog={() => setModelDialogOpen(true)}
               model={currentModelId}
               isStreaming={isStreamingActive}
               settings={settings}
