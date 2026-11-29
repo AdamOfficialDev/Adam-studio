@@ -13,31 +13,14 @@ import { Toaster, toast } from 'sonner';
 import { usePwaUpdate } from '@/hooks/usePwaUpdate';
 import {
   ArrowDown,
-  ChevronDown,
   Code2,
   Cpu,
-  Download,
-  Eye,
-  FileCode2,
-  FileJson,
-  FileText,
   FileUp,
   FolderGit2,
   GitBranch,
   Image as ImageIcon,
-  Maximize2,
-  Menu,
-  Minimize2,
-  MonitorDown,
-  MonitorSmartphone,
-  MoreVertical,
-  Palette,
-  Radio,
-  RefreshCw,
-  Settings,
   Sparkles,
   Unlink,
-  WifiOff,
   Workflow,
 } from 'lucide-react';
 import { BrandLogo } from '@/components/BrandLogo';
@@ -45,18 +28,12 @@ import { ContextManagerDialog } from '@/components/ContextManagerDialog';
 import { GitHubConnectorDialog } from '@/components/GitHubConnectorDialog';
 import { ImportChatDialog } from '@/components/ImportChatDialog';
 import { InstallAppDialog } from '@/components/InstallAppDialog';
+import { StudioHeader } from '@/components/StudioHeader';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { StudioScroll, type StudioScrollHandle } from '@/components/ui/studio-scroll';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { ArtifactPanel } from '@/components/ArtifactPanel';
 import { DeviceControlPanel } from '@/components/DeviceControlPanel';
 import { WorkspacePanel } from '@/components/WorkspacePanel';
@@ -176,20 +153,6 @@ const STARTER_CARDS: Array<{
 ];
 
 const SKIN_ORDER: ThemeSkin[] = ['obsidian', 'claude', 'aurora', 'paper'];
-
-function HeaderStreamBadge() {
-  const stream = useActiveStream();
-  if (!stream) return null;
-  return (
-    <Badge variant="outline" className="hidden font-mono text-[10px] sm:inline-flex">
-      {stream.statusText
-        ? 'Rotating Key...'
-        : stream.tps > 0
-          ? `${stream.tps} tok/s`
-          : 'Thinking...'}
-    </Badge>
-  );
-}
 
 function StreamAutoScroller({
   viewport,

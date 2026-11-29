@@ -138,7 +138,7 @@ function HeaderStreamTelemetry({ onStopStream }: { onStopStream: () => void }) {
       : 'Thinking...';
 
   return (
-    <div className="hidden items-center gap-1.5 rounded-full border border-primary/35 bg-primary/10 py-0.5 pl-2.5 pr-1 text-[11px] font-medium text-primary shadow-[0_0_18px_-6px_hsl(var(--primary)/0.65)] sm:inline-flex">
+    <div className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/35 bg-primary/10 py-0.5 pl-2 pr-0.5 text-[11px] font-medium text-primary shadow-[0_0_18px_-6px_hsl(var(--primary)/0.65)] sm:gap-1.5 sm:pl-2.5 sm:pr-1">
       <span className="flex h-3 items-end gap-[2px]" aria-hidden="true">
         <span
           className="studio-eq-bar h-2.5 w-[2px] rounded-full bg-primary"
@@ -153,19 +153,19 @@ function HeaderStreamTelemetry({ onStopStream }: { onStopStream: () => void }) {
           style={{ animationDelay: '340ms' }}
         />
       </span>
-      <span className="font-mono tabular-nums">{statusLabel}</span>
+      <span className="hidden font-mono tabular-nums sm:inline">{statusLabel}</span>
       <Tooltip>
         <TooltipTrigger asChild>
           <button
             type="button"
             onClick={onStopStream}
-            className="ml-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors hover:bg-destructive hover:text-destructive-foreground"
+            className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/15 text-primary transition-colors hover:bg-destructive hover:text-destructive-foreground sm:ml-0.5"
             aria-label="Hentikan generasi AI"
           >
             <Square className="h-2.5 w-2.5 fill-current" />
           </button>
         </TooltipTrigger>
-        <TooltipContent>Stop generasi</TooltipContent>
+        <TooltipContent>Stop generasi ({statusLabel})</TooltipContent>
       </Tooltip>
     </div>
   );
@@ -1029,7 +1029,7 @@ export const StudioHeader = memo(function StudioHeader({
                 Skin: {SKIN_LABELS[skin]}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={onOpenCommandPalette}>
-                <Command className="h-3.5 w-3.5" />
+                <Download className="h-3.5 w-3.5" />
                 Command Palette (Ctrl+K)
               </DropdownMenuItem>
               <DropdownMenuItem onClick={onToggleZenMode} className="sm:hidden">
