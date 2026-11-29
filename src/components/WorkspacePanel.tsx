@@ -571,6 +571,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         toast.error(data.error || data.message || `Gagal membaca ${targetPath} dari Daytona VM`);
         return;
       }
+      lastSyncedSnapshotRef.current.set(targetPath, data.content);
       onImportFiles?.([{ path: targetPath, content: data.content }], {
         sandboxId: effectiveSandboxId,
       });
@@ -1104,12 +1105,36 @@ export const WorkspacePanel = memo(function WorkspacePanel({
   };
 
   const handleCommitNewFile = () => {
-    const trimmed = newFileName.trim();
+    const trimmed = newFileName.trim().replace(/\\/g, '/').replace(/^\/+/, '');
     if (!trimmed) return;
+    if (trimmed.includes('..')) {
+      toast.error('Path file tidak boleh mengandung "..".');
+      return;
+    }
     onCreateFile(trimmed);
     setNewFileName('');
     setCreatingFile(false);
     setTab('code');
+    if (effectiveSandboxId) {
+      void fetch('/api/sandbox', {
+        method: 'POST',
+        headers: sandboxHeaders(),
+        body: JSON.stringify({
+          action: 'write-file',
+          sandboxId: effectiveSandboxId,
+          projectId: workspaceScopeId,
+          path: trimmed,
+          content: '',
+        }),
+      })
+        .then((res) => safeParseSandboxJson(res))
+        .then((data) => {
+          if (data.ok) {
+            lastSyncedSnapshotRef.current.set(trimmed, '');
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const viewportWidthClass =

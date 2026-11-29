@@ -635,6 +635,21 @@ export async function startDaytonaDevServer({
   };
 }
 
+function parseJsonOutputSafe(rawOutput, label) {
+  const text = String(rawOutput || '').trim();
+  const lines = text ? text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].startsWith('{') && !lines[i].startsWith('[')) continue;
+    try {
+      return JSON.parse(lines[i]);
+    } catch {
+      // Coba baris JSON sebelumnya
+    }
+  }
+  const preview = lines.slice(-4).join(' | ').slice(0, 260) || 'Output kosong dari Daytona VM';
+  throw new Error(`${label} gagal membaca output VM: ${preview}`);
+}
+
 function normalizeSafeRelPath(rawPath) {
   const clean = String(rawPath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
   if (!clean || clean.includes('..')) {
@@ -656,25 +671,31 @@ export async function readDaytonaFile({
 }) {
   const cleanPath = normalizeSafeRelPath(filePath);
   const sb = await ensureDaytonaSandbox({ sandboxId, apiKey, apiUrl, signal });
-  const script = [
-    "const fs=require('fs'),path=require('path');",
-    `const rel=${JSON.stringify(cleanPath)};`,
-    "const fp=path.resolve(process.cwd(),rel);",
-    "if(!fs.existsSync(fp)) { console.log(JSON.stringify({ok:false,error:'File tidak ditemukan di Daytona VM: '+rel})); process.exit(0); }",
-    "const st=fs.statSync(fp);",
-    "if(!st.isFile()) { console.log(JSON.stringify({ok:false,error:'Target bukan file: '+rel})); process.exit(0); }",
-    `if(st.size>${maxBytes}) { console.log(JSON.stringify({ok:false,size:st.size,error:'File terlalu besar ('+Math.round(st.size/1024)+' KB). Gunakan startLine/endLine atau terminal.'})); process.exit(0); }`,
-    "const buf=fs.readFileSync(fp);",
-    "const sample=buf.subarray(0,Math.min(buf.length,4096));",
-    "if(sample.includes(0)) { console.log(JSON.stringify({ok:false,size:st.size,error:'File biner tidak dapat ditampilkan di editor teks.'})); process.exit(0); }",
-    "let content=buf.toString('utf8');",
-    `const sLine=${Number.isFinite(Number(startLine)) ? Math.max(1, Number(startLine)) : 'null'};`,
-    `const eLine=${Number.isFinite(Number(endLine)) ? Math.max(1, Number(endLine)) : 'null'};`,
-    "const lines=content.split('\n');",
-    "const totalLines=lines.length;",
-    "if(sLine!==null||eLine!==null){const a=(sLine||1)-1;const b=eLine||totalLines;content=lines.slice(a,b).join('\n');}",
-    "console.log(JSON.stringify({ok:true,path:rel,content,size:st.size,totalLines}));",
-  ].join('');
+  const sLineVal = Number.isFinite(Number(startLine)) ? Math.max(1, Number(startLine)) : null;
+  const eLineVal = Number.isFinite(Number(endLine)) ? Math.max(1, Number(endLine)) : null;
+  const script = String.raw`
+const fs = require('fs'), path = require('path');
+const rel = ${JSON.stringify(cleanPath)};
+const fp = path.resolve(process.cwd(), rel);
+if (!fs.existsSync(fp)) { console.log(JSON.stringify({ ok: false, error: 'File tidak ditemukan di Daytona VM: ' + rel })); process.exit(0); }
+const st = fs.statSync(fp);
+if (!st.isFile()) { console.log(JSON.stringify({ ok: false, error: 'Target bukan file: ' + rel })); process.exit(0); }
+if (st.size > ${Number(maxBytes) || 1500000}) { console.log(JSON.stringify({ ok: false, size: st.size, error: 'File terlalu besar (' + Math.round(st.size / 1024) + ' KB). Gunakan startLine/endLine atau terminal.' })); process.exit(0); }
+const buf = fs.readFileSync(fp);
+const sample = buf.subarray(0, Math.min(buf.length, 4096));
+if (sample.includes(0)) { console.log(JSON.stringify({ ok: false, size: st.size, error: 'File biner tidak dapat ditampilkan di editor teks.' })); process.exit(0); }
+let content = buf.toString('utf8');
+const sLine = ${JSON.stringify(sLineVal)};
+const eLine = ${JSON.stringify(eLineVal)};
+const lines = content.split(/\r?\n/);
+const totalLines = lines.length;
+if (sLine !== null || eLine !== null) {
+  const a = (sLine || 1) - 1;
+  const b = eLine || totalLines;
+  content = lines.slice(a, b).join('\n');
+}
+console.log(JSON.stringify({ ok: true, path: rel, content, size: st.size, totalLines }));
+`.trim();
 
   const res = await execDaytonaCommand({
     sandboxId: sb.id,
@@ -685,8 +706,7 @@ export async function readDaytonaFile({
     signal,
   });
 
-  const lastLine = res.output.trim().split('\n').pop() || '{}';
-  const parsed = JSON.parse(lastLine);
+  const parsed = parseJsonOutputSafe(res.output, 'readDaytonaFile');
   return { sandboxId: sb.id, ...parsed };
 }
 
@@ -774,8 +794,7 @@ export async function listDaytonaTree({
     apiUrl,
     signal,
   });
-  const lastLine = res.output.trim().split('\n').pop() || '{}';
-  const parsed = JSON.parse(lastLine);
+  const parsed = parseJsonOutputSafe(res.output, 'listDaytonaTree');
   return { sandboxId: sb.id, ...parsed };
 }
 
@@ -791,22 +810,48 @@ export async function searchDaytonaFiles({
   signal,
 }) {
   const sb = await ensureDaytonaSandbox({ sandboxId, apiKey, apiUrl, signal });
-  const script = [
-    "const fs=require('fs'),path=require('path');",
-    "const root=process.cwd();",
-    "const ignoreDir=new Set(['node_modules','.git','dist','build','.next','.vercel','coverage','.turbo']);",
-    "const ignoreExt=/\\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|wav|exe|dll|so|dylib|lock)$/i;",
-    `const pat=${JSON.stringify(String(pattern || ''))};`,
-    `const isRe=${Boolean(isRegex)};`,
-    `const subDir=${JSON.stringify(String(dir || '').replace(/^\/+|\/+$/g, ''))};`,
-    `const limit=${Math.min(200, Math.max(1, Number(maxMatches) || 80))};`,
-    "const re=isRe?new RegExp(pat,'i'):null;",
-    "const q=pat.toLowerCase();",
-    "const matches=[];let filesScanned=0;",
-    "function walk(d){if(matches.length>=limit||!fs.existsSync(d))return;for(const ent of fs.readdirSync(d,{withFileTypes:true})){if(matches.length>=limit)break;if(ent.isDirectory()){if(!ignoreDir.has(ent.name))walk(path.join(d,ent.name));}else if(ent.isFile()){if(ignoreExt.test(ent.name))continue;const fp=path.join(d,ent.name);const st=fs.statSync(fp);if(st.size>500000)continue;filesScanned++;const txt=fs.readFileSync(fp,'utf8');const rel=path.relative(root,fp).replace(/\\\\/g,'/');const lines=txt.split('\n');for(let i=0;i<lines.length;i++){const line=lines[i];const hit=re?re.test(line):line.toLowerCase().includes(q);if(hit){matches.push({path:rel,line:i+1,text:line.trim().slice(0,220)});if(matches.length>=limit)break;}}}}}",
-    "walk(subDir?path.resolve(root,subDir):root);",
-    "console.log(JSON.stringify({ok:true,filesScanned,matchCount:matches.length,matches}));",
-  ].join('');
+  const cleanDir = String(dir || '').replace(/^\/+|\/+$/g, '');
+  const limitVal = Math.min(200, Math.max(1, Number(maxMatches) || 80));
+  const script = String.raw`
+const fs = require('fs'), path = require('path');
+const root = process.cwd();
+const ignoreDir = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.vercel', 'coverage', '.turbo']);
+const ignoreExt = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|wav|exe|dll|so|dylib|lock)$/i;
+const pat = ${JSON.stringify(String(pattern || ""))};
+const isRe = ${Boolean(isRegex)};
+const subDir = ${JSON.stringify(cleanDir)};
+const limit = ${limitVal};
+const re = isRe ? new RegExp(pat, 'i') : null;
+const q = pat.toLowerCase();
+const matches = []; let filesScanned = 0;
+function walk(d) {
+  if (matches.length >= limit || !fs.existsSync(d)) return;
+  for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+    if (matches.length >= limit) break;
+    if (ent.isDirectory()) { if (!ignoreDir.has(ent.name)) walk(path.join(d, ent.name)); }
+    else if (ent.isFile()) {
+      if (ignoreExt.test(ent.name)) continue;
+      const fp = path.join(d, ent.name);
+      const st = fs.statSync(fp);
+      if (st.size > 500000) continue;
+      filesScanned++;
+      const txt = fs.readFileSync(fp, 'utf8');
+      const rel = path.relative(root, fp).replace(/\\/g, '/');
+      const lines = txt.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const hit = re ? re.test(line) : line.toLowerCase().includes(q);
+        if (hit) {
+          matches.push({ path: rel, line: i + 1, text: line.trim().slice(0, 220) });
+          if (matches.length >= limit) break;
+        }
+      }
+    }
+  }
+}
+walk(subDir ? path.resolve(root, subDir) : root);
+console.log(JSON.stringify({ ok: true, filesScanned, matchCount: matches.length, matches }));
+`.trim();
 
   const res = await execDaytonaCommand({
     sandboxId: sb.id,
@@ -816,8 +861,7 @@ export async function searchDaytonaFiles({
     apiUrl,
     signal,
   });
-  const lastLine = res.output.trim().split('\n').pop() || '{}';
-  const parsed = JSON.parse(lastLine);
+  const parsed = parseJsonOutputSafe(res.output, 'searchDaytonaFiles');
   return { sandboxId: sb.id, ...parsed };
 }
 
@@ -1226,27 +1270,55 @@ async function extractWorkspaceDiffFromDaytona({
   signal,
 }) {
   const knownSetArr = Array.isArray(knownPaths) ? knownPaths.filter(Boolean) : [];
-  const extractScript = [
-    "const fs=require('fs'),path=require('path');",
-    "const root=process.cwd();",
-    "const ignoreDir=new Set(['node_modules','.git','dist','build','.next','.vercel','coverage','.turbo']);",
-    "const ignoreExt=/\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|wav|exe|dll|so|dylib|lock)$/i;",
-    "const ignoreFile=new Set(['package-lock.json','pnpm-lock.yaml','yarn.lock','bun.lockb','.adam-pkg-hash','.adam-project-id']);",
-    `const knownSet=new Set(${JSON.stringify(knownSetArr)});`,
-    `const isVm=${Boolean(isVmBacked)};`,
-    "const gitDirtySet=new Set();const gitDeleted=[];",
-    "if(isVm&&fs.existsSync(path.join(root,'.git'))){try{const {execSync}=require('child_process');const raw=execSync('git status --porcelain -uall',{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore'],maxBuffer:4*1024*1024});for(const ln of String(raw||'').split('\n')){if(!ln||ln.length<4)continue;const st=ln.slice(0,2);let rp=ln.slice(3).trim();if(rp.includes(' -> '))rp=rp.split(' -> ').pop().trim();rp=rp.replace(/^\"|\"$/g,'').replace(/\\/g,'/');if(!rp||rp.startsWith('.git/')||rp.startsWith('node_modules/'))continue;if(st.includes('D'))gitDeleted.push(rp);else gitDirtySet.add(rp);}}catch{}}",
-    "const allExisting=[];const readable=[];",
-    "function walk(dir){for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(ent.isDirectory()){if(!ignoreDir.has(ent.name))walk(path.join(dir,ent.name));}else if(ent.isFile()){if(ent.name==='.adam-pkg-hash'||ent.name==='.adam-project-id')continue;const fp=path.join(dir,ent.name);const rel=path.relative(root,fp).replace(/\\/g,'/');allExisting.push(rel);if(ignoreFile.has(ent.name)||ignoreExt.test(ent.name))continue;const st=fs.statSync(fp);if(st.size<=180000){readable.push(rel);}}}}",
-    "if(fs.existsSync(root))walk(root);",
-    "allExisting.sort((a,b)=>a.localeCompare(b));",
-    "const coreCfg=/^(package\.json|tsconfig.*\.json|vite\.config\..*|next\.config\..*|index\.html)$/i;",
-    "const targetPaths=isVm?readable.filter(p=>knownSet.has(p)||gitDirtySet.has(p)||coreCfg.test(p)):readable;",
-    "const prio=/^(package\.json|tsconfig|vite\.config|next\.config|index\.html|src\/|app\/|api\/|server\/)/i;",
-    "targetPaths.sort((a,b)=>((gitDirtySet.has(a)?0:1)-(gitDirtySet.has(b)?0:1))||((prio.test(a)?0:1)-(prio.test(b)?0:1))||a.localeCompare(b));",
-    "const files=targetPaths.slice(0," + maxFiles + ").map(p=>({path:p,content:fs.readFileSync(path.join(root,p),'utf8')}));",
-    "console.log(JSON.stringify({totalFiles:allExisting.length,allPaths:allExisting.slice(0,8000),files,gitDeleted}));",
-  ].join('');
+  const safeMax = Math.max(1, Number(maxFiles) || 180);
+  const extractScript = String.raw`
+const fs = require('fs'), path = require('path');
+const root = process.cwd();
+const ignoreDir = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.vercel', 'coverage', '.turbo']);
+const ignoreExt = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|wav|exe|dll|so|dylib|lock)$/i;
+const ignoreFile = new Set(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', '.adam-pkg-hash', '.adam-project-id']);
+const knownSet = new Set(${JSON.stringify(knownSetArr)});
+const isVm = ${Boolean(isVmBacked)};
+const gitDirtySet = new Set(); const gitDeleted = [];
+if (isVm && fs.existsSync(path.join(root, '.git'))) {
+  try {
+    const { execSync } = require('child_process');
+    const raw = execSync('git status --porcelain -uall', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * 1024 * 1024 });
+    for (const ln of String(raw || '').split(/\r?\n/)) {
+      if (!ln || ln.length < 4) continue;
+      const st = ln.slice(0, 2);
+      let rp = ln.slice(3).trim();
+      if (rp.includes(' -> ')) rp = rp.split(' -> ').pop().trim();
+      rp = rp.replace(/^"|"$/g, '').replace(/\\/g, '/');
+      if (!rp || rp.startsWith('.git/') || rp.startsWith('node_modules/')) continue;
+      if (st.includes('D')) gitDeleted.push(rp); else gitDirtySet.add(rp);
+    }
+  } catch {}
+}
+const allExisting = []; const readable = [];
+function walk(dir) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (ent.isDirectory()) { if (!ignoreDir.has(ent.name)) walk(path.join(dir, ent.name)); }
+    else if (ent.isFile()) {
+      if (ent.name === '.adam-pkg-hash' || ent.name === '.adam-project-id') continue;
+      const fp = path.join(dir, ent.name);
+      const rel = path.relative(root, fp).replace(/\\/g, '/');
+      allExisting.push(rel);
+      if (ignoreFile.has(ent.name) || ignoreExt.test(ent.name)) continue;
+      const st = fs.statSync(fp);
+      if (st.size <= 180000) readable.push(rel);
+    }
+  }
+}
+if (fs.existsSync(root)) walk(root);
+allExisting.sort((a, b) => a.localeCompare(b));
+const coreCfg = /^(package\.json|tsconfig.*\.json|vite\.config\..*|next\.config\..*|index\.html)$/i;
+const targetPaths = isVm ? readable.filter((p) => knownSet.has(p) || gitDirtySet.has(p) || coreCfg.test(p)) : readable;
+const prio = /^(package\.json|tsconfig|vite\.config|next\.config|index\.html|src\/|app\/|api\/|server\/)/i;
+targetPaths.sort((a, b) => ((gitDirtySet.has(a) ? 0 : 1) - (gitDirtySet.has(b) ? 0 : 1)) || ((prio.test(a) ? 0 : 1) - (prio.test(b) ? 0 : 1)) || a.localeCompare(b));
+const files = targetPaths.slice(0, ${safeMax}).map((p) => ({ path: p, content: fs.readFileSync(path.join(root, p), 'utf8') }));
+console.log(JSON.stringify({ totalFiles: allExisting.length, allPaths: allExisting.slice(0, 8000), files, gitDeleted }));
+`.trim();
 
   try {
     const res = await execDaytonaCommand({
@@ -1258,8 +1330,7 @@ async function extractWorkspaceDiffFromDaytona({
       apiUrl,
       signal,
     });
-    const lastLine = res.output.trim().split('\n').pop() || '{}';
-    const parsed = JSON.parse(lastLine);
+    const parsed = parseJsonOutputSafe(res.output, 'extractWorkspaceDiffFromDaytona');
     const files = Array.isArray(parsed.files) ? parsed.files : [];
     const allPaths = Array.isArray(parsed.allPaths) ? parsed.allPaths : files.map((f) => f.path);
     const totalFiles = typeof parsed.totalFiles === 'number' ? parsed.totalFiles : allPaths.length;
