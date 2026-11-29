@@ -37,12 +37,25 @@ interface GitHubPushDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   files: WorkspaceCommitFile[];
+  deletedPaths?: string[];
+  isVmBacked?: boolean;
+  vmTotalFiles?: number;
+  daytonaSandboxId?: string;
+  daytonaApiKey?: string;
+  daytonaApiUrl?: string;
   githubToken?: string;
   defaultRepoSlug?: string;
   defaultBranch?: string;
   activeModel?: string;
   apiKey?: string;
   demoMode?: boolean;
+  onSyncVmFiles?: (
+    syncedFiles: Array<{ path: string; content: string }>,
+    deletedPaths: string[],
+    allPaths?: string[],
+    totalFiles?: number
+  ) => void;
+  onPushSuccess?: () => void;
 }
 
 interface DiffSummary {
@@ -51,9 +64,11 @@ interface DiffSummary {
   createdBranch: boolean;
   isEmptyRepo: boolean;
   totalFiles: number;
+  repoTotalFiles?: number;
   unchangedCount: number;
   addedPaths: string[];
   modifiedPaths: string[];
+  deletedPaths?: string[];
   hasChanges: boolean;
   hasWorkflowChanges?: boolean;
   missingWorkflowScope?: boolean;
@@ -67,6 +82,8 @@ interface PushResult {
   filesPushed: number;
   addedCount?: number;
   modifiedCount?: number;
+  deletedCount?: number;
+  repoTotalFiles?: number;
   createdBranch?: boolean;
 }
 
@@ -102,12 +119,20 @@ export function GitHubPushDialog({
   open,
   onOpenChange,
   files,
+  deletedPaths = [],
+  isVmBacked = false,
+  vmTotalFiles = 0,
+  daytonaSandboxId,
+  daytonaApiKey,
+  daytonaApiUrl,
   githubToken,
   defaultRepoSlug = '',
   defaultBranch = 'main',
   activeModel,
   apiKey,
   demoMode,
+  onSyncVmFiles,
+  onPushSuccess,
 }: GitHubPushDialogProps) {
   const [repoInput, setRepoInput] = useState(defaultRepoSlug);
   const [branch, setBranch] = useState(defaultBranch || 'main');
@@ -127,6 +152,13 @@ export function GitHubPushDialog({
   const [pushing, setPushing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<PushResult | null>(null);
+  const [vmSyncedFiles, setVmSyncedFiles] = useState<WorkspaceCommitFile[] | null>(null);
+  const [vmSyncedDeleted, setVmSyncedDeleted] = useState<string[] | null>(null);
+  const [knownVmTotalFiles, setKnownVmTotalFiles] = useState<number>(vmTotalFiles || 0);
+
+  useEffect(() => {
+    if (vmTotalFiles > 0) setKnownVmTotalFiles(vmTotalFiles);
+  }, [vmTotalFiles]);
 
   const genAbortRef = useRef<AbortController | null>(null);
   const diffAbortRef = useRef<AbortController | null>(null);
@@ -138,9 +170,23 @@ export function GitHubPushDialog({
     [files]
   );
 
+  const effectiveSourceFiles = useMemo(() => {
+    if (!vmSyncedFiles || vmSyncedFiles.length === 0) return files;
+    const map = new Map<string, WorkspaceCommitFile>();
+    for (const f of files) map.set(f.path, f);
+    for (const sf of vmSyncedFiles) map.set(sf.path, sf);
+    for (const dp of vmSyncedDeleted || deletedPaths) map.delete(dp);
+    return Array.from(map.values());
+  }, [deletedPaths, files, vmSyncedDeleted, vmSyncedFiles]);
+
+  const effectiveDeletedPaths = useMemo(
+    () => Array.from(new Set([...(deletedPaths || []), ...(vmSyncedDeleted || [])])),
+    [deletedPaths, vmSyncedDeleted]
+  );
+
   const pushableFiles = useMemo(
     () =>
-      files.filter(
+      effectiveSourceFiles.filter(
         (f) =>
           f.path &&
           !f.path.startsWith('node_modules/') &&
@@ -148,7 +194,88 @@ export function GitHubPushDialog({
           !f.path.startsWith('dist/') &&
           (includeWorkflows || !f.path.toLowerCase().startsWith('.github/workflows/'))
       ),
-    [files, includeWorkflows]
+    [effectiveSourceFiles, includeWorkflows]
+  );
+
+  const resolveLatestVmPayload = useCallback(
+    async (signal?: AbortSignal) => {
+      const mergedMap = new Map<string, WorkspaceCommitFile>();
+      for (const f of files) mergedMap.set(f.path, f);
+      const delSet = new Set<string>(deletedPaths || []);
+
+      if (isVmBacked && daytonaSandboxId && daytonaApiKey) {
+        try {
+          const sbRes = await fetch('/api/sandbox', {
+            method: 'POST',
+            signal,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-daytona-api-key': daytonaApiKey,
+              ...(daytonaApiUrl ? { 'x-daytona-api-url': daytonaApiUrl } : {}),
+            },
+            body: JSON.stringify({
+              action: 'extract-diff',
+              sandboxId: daytonaSandboxId,
+              isVmBacked: true,
+              knownPaths: files.map((f) => f.path),
+            }),
+          });
+          if (sbRes.ok) {
+            const sbData = (await sbRes.json()) as {
+              ok?: boolean;
+              syncedFiles?: Array<{ path: string; content: string }>;
+              deletedPaths?: string[];
+              allPaths?: string[];
+              totalFiles?: number;
+            };
+            if (sbData.ok) {
+              const synced = Array.isArray(sbData.syncedFiles) ? sbData.syncedFiles : [];
+              const vmDel = Array.isArray(sbData.deletedPaths) ? sbData.deletedPaths : [];
+              for (const sf of synced) {
+                mergedMap.set(sf.path, sf);
+                delSet.delete(sf.path);
+              }
+              for (const dp of vmDel) {
+                mergedMap.delete(dp);
+                delSet.add(dp);
+              }
+              if (typeof sbData.totalFiles === 'number' && sbData.totalFiles > 0) {
+                setKnownVmTotalFiles(sbData.totalFiles);
+              }
+              setVmSyncedFiles(synced);
+              setVmSyncedDeleted(vmDel);
+              onSyncVmFiles?.(synced, vmDel, sbData.allPaths, sbData.totalFiles);
+            }
+          }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') throw err;
+        }
+      }
+
+      const filteredFiles = Array.from(mergedMap.values()).filter(
+        (f) =>
+          f.path &&
+          !f.path.startsWith('node_modules/') &&
+          !f.path.startsWith('.git/') &&
+          !f.path.startsWith('dist/') &&
+          (includeWorkflows || !f.path.toLowerCase().startsWith('.github/workflows/'))
+      );
+
+      return {
+        files: filteredFiles,
+        deletedPaths: Array.from(delSet),
+      };
+    },
+    [
+      daytonaApiKey,
+      daytonaApiUrl,
+      daytonaSandboxId,
+      deletedPaths,
+      files,
+      includeWorkflows,
+      isVmBacked,
+      onSyncVmFiles,
+    ]
   );
 
   const changedFilesForAi = useMemo(() => {
@@ -160,7 +287,7 @@ export function GitHubPushDialog({
 
   const runDiffCheck = useCallback(async () => {
     diffAbortRef.current?.abort();
-    if (!githubToken?.trim() || !parsedRepo || pushableFiles.length === 0) {
+    if (!githubToken?.trim() || !parsedRepo || (pushableFiles.length === 0 && effectiveDeletedPaths.length === 0)) {
       setDiffSummary(null);
       setDiffError(null);
       setCheckingDiff(false);
@@ -173,6 +300,7 @@ export function GitHubPushDialog({
     setDiffError(null);
 
     try {
+      const latest = await resolveLatestVmPayload(controller.signal);
       const res = await fetch('/api/github', {
         method: 'POST',
         signal: controller.signal,
@@ -186,7 +314,9 @@ export function GitHubPushDialog({
           repo: parsedRepo.repo,
           branch: branch.trim() || 'main',
           createBranch: createBranchIfMissing,
-          files: pushableFiles,
+          includeWorkflows,
+          files: latest.files,
+          deletedPaths: latest.deletedPaths,
         }),
       });
       const data = (await res.json()) as Record<string, unknown>;
@@ -198,10 +328,12 @@ export function GitHubPushDialog({
         branchExists: Boolean(data.branchExists),
         createdBranch: Boolean(data.createdBranch),
         isEmptyRepo: Boolean(data.isEmptyRepo),
-        totalFiles: Number(data.totalFiles || pushableFiles.length),
+        totalFiles: Number(data.totalFiles || latest.files.length),
+        repoTotalFiles: typeof data.repoTotalFiles === 'number' ? data.repoTotalFiles : undefined,
         unchangedCount: Number(data.unchangedCount || 0),
         addedPaths: Array.isArray(data.addedPaths) ? data.addedPaths.map(String) : [],
         modifiedPaths: Array.isArray(data.modifiedPaths) ? data.modifiedPaths.map(String) : [],
+        deletedPaths: Array.isArray(data.deletedPaths) ? data.deletedPaths.map(String) : [],
         hasChanges: Boolean(data.hasChanges),
         hasWorkflowChanges: Boolean(data.hasWorkflowChanges),
         missingWorkflowScope: Boolean(data.missingWorkflowScope),
@@ -214,7 +346,16 @@ export function GitHubPushDialog({
       if (diffAbortRef.current === controller) diffAbortRef.current = null;
       setCheckingDiff(false);
     }
-  }, [branch, createBranchIfMissing, githubToken, parsedRepo, pushableFiles]);
+  }, [
+    branch,
+    createBranchIfMissing,
+    effectiveDeletedPaths.length,
+    githubToken,
+    includeWorkflows,
+    parsedRepo,
+    pushableFiles.length,
+    resolveLatestVmPayload,
+  ]);
 
   useEffect(() => {
     if (open) {
@@ -301,13 +442,14 @@ export function GitHubPushDialog({
       setError('Pesan commit wajib diisi atau klik Generate AI terlebih dahulu.');
       return;
     }
-    if (pushableFiles.length === 0) {
+    if (pushableFiles.length === 0 && effectiveDeletedPaths.length === 0) {
       setError('Tidak ada file workspace yang siap di-push.');
       return;
     }
 
     setPushing(true);
     try {
+      const latest = await resolveLatestVmPayload();
       const res = await fetch('/api/github', {
         method: 'POST',
         headers: {
@@ -321,7 +463,9 @@ export function GitHubPushDialog({
           branch: branch.trim() || 'main',
           message: commitMessage.trim(),
           createBranch: createBranchIfMissing,
-          files: pushableFiles,
+          includeWorkflows,
+          files: latest.files,
+          deletedPaths: latest.deletedPaths,
         }),
       });
 
@@ -345,12 +489,16 @@ export function GitHubPushDialog({
         branch: String(data.branch || branch),
         commitUrl: String(data.commitUrl || ''),
         branchUrl: String(data.branchUrl || ''),
-        filesPushed: Number(data.filesPushed || pushableFiles.length),
+        filesPushed: Number(data.filesPushed || latest.files.length),
         addedCount: Number(data.addedCount || 0),
         modifiedCount: Number(data.modifiedCount || 0),
+        deletedCount: Number(data.deletedCount || 0),
+        repoTotalFiles: typeof data.repoTotalFiles === 'number' ? data.repoTotalFiles : undefined,
         createdBranch: Boolean(data.createdBranch),
       });
 
+      setVmSyncedDeleted([]);
+      onPushSuccess?.();
       // Refresh diff status setelah push sukses agar tidak bisa double-commit tanpa perubahan baru
       void runDiffCheck();
     } catch (err) {
@@ -360,12 +508,22 @@ export function GitHubPushDialog({
     }
   };
 
-  const changedCount = (diffSummary?.addedPaths.length || 0) + (diffSummary?.modifiedPaths.length || 0);
+  const deletedDiffCount = diffSummary?.deletedPaths?.length || 0;
+  const changedCount =
+    (diffSummary?.addedPaths.length || 0) +
+    (diffSummary?.modifiedPaths.length || 0) +
+    deletedDiffCount;
+  const totalProjectFilesCount = Math.max(
+    diffSummary?.repoTotalFiles || 0,
+    knownVmTotalFiles,
+    vmTotalFiles,
+    pushableFiles.length
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[88dvh] w-[calc(100vw-20px)] max-w-xl flex-col gap-0 overflow-hidden rounded-3xl border border-border/90 bg-card/95 p-0 shadow-2xl backdrop-blur-xl">
-        <div className="shrink-0 border-b border-border/75 bg-gradient-to-r from-primary/[0.11] via-primary/[0.03] to-transparent px-4 py-3.5 sm:px-6 sm:py-4">
+      <DialogContent className="flex max-h-[92dvh] w-[calc(100vw-16px)] max-w-xl flex-col gap-0 overflow-hidden rounded-3xl border border-border/90 bg-card/95 p-0 shadow-2xl backdrop-blur-xl sm:max-h-[88dvh]">
+        <div className="shrink-0 border-b border-border/75 bg-gradient-to-r from-primary/[0.11] via-primary/[0.03] to-transparent px-4 py-3.5 pr-12 sm:px-6 sm:py-4 sm:pr-12">
           <DialogHeader className="space-y-1 text-left">
             <DialogTitle className="flex items-center gap-2.5 text-base font-semibold tracking-tight">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-primary/15 text-primary shadow-sm">
@@ -495,72 +653,66 @@ export function GitHubPushDialog({
                       : 'border-border/75 bg-muted/25'
             )}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2 text-xs font-medium">
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5 text-xs font-medium">
                 {checkingDiff ? (
                   <>
-                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
-                    <span className="text-foreground">Memeriksa perubahan dengan branch target...</span>
+                    <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-primary" />
+                    <span className="leading-snug text-foreground">
+                      Memeriksa perubahan dengan GitHub{isVmBacked ? ' & Daytona VM' : ''}...
+                    </span>
                   </>
                 ) : diffError ? (
                   <>
-                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                    <span className="truncate text-amber-700 dark:text-amber-300">{diffError}</span>
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span className="break-words leading-snug text-amber-700 dark:text-amber-300">
+                      {diffError}
+                    </span>
                   </>
                 ) : noChangesBlocked ? (
                   <>
-                    <ShieldCheck className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                    <span className="text-amber-800 dark:text-amber-200">
-                      Up to date — tidak ada perubahan file di branch{' '}
-                      <strong className="font-mono">{diffSummary?.targetBranch}</strong>
-                    </span>
+                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <div className="min-w-0 space-y-1">
+                      <p className="leading-snug text-amber-800 dark:text-amber-200">
+                        Up to date — tidak ada perubahan file di branch{' '}
+                        <strong className="font-mono">{diffSummary?.targetBranch}</strong>
+                      </p>
+                      <p className="font-mono text-[10.5px] font-normal text-amber-700/85 dark:text-amber-300/80">
+                        {totalProjectFilesCount} file di repo/VM ({pushableFiles.length} dimuat di editor)
+                      </p>
+                    </div>
                   </>
                 ) : diffSummary?.hasChanges ? (
                   <>
-                    <FileDiff className="h-4 w-4 shrink-0 text-primary" />
-                    <span className="text-foreground">
-                      <strong>{changedCount}</strong> file siap di-commit
-                      {diffSummary.createdBranch ? ' (branch baru)' : ''}
-                    </span>
+                    <FileDiff className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                    <div className="min-w-0 space-y-1">
+                      <p className="leading-snug text-foreground">
+                        <strong>{changedCount}</strong> file siap di-commit
+                        {diffSummary.createdBranch ? ' (branch baru)' : ''}
+                      </p>
+                      <p className="font-mono text-[10.5px] font-normal text-muted-foreground">
+                        {totalProjectFilesCount} file di repo/VM · {pushableFiles.length} di editor
+                      </p>
+                    </div>
                   </>
                 ) : (
                   <>
-                    <FileDiff className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="text-muted-foreground">
-                      {pushableFiles.length} file workspace (lengkapi repo & PAT untuk cek diff)
+                    <FileDiff className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span className="leading-snug text-muted-foreground">
+                      {totalProjectFilesCount} file di repo/VM ({pushableFiles.length} di editor — lengkapi repo & PAT untuk cek diff)
                     </span>
                   </>
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5">
-                {diffSummary && diffSummary.hasChanges && (
-                  <div className="flex items-center gap-1 font-mono text-[10px]">
-                    {diffSummary.addedPaths.length > 0 && (
-                      <Badge
-                        variant="outline"
-                        className="border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0 text-emerald-700 dark:text-emerald-300"
-                      >
-                        +{diffSummary.addedPaths.length} baru
-                      </Badge>
-                    )}
-                    {diffSummary.modifiedPaths.length > 0 && (
-                      <Badge
-                        variant="outline"
-                        className="border-sky-500/35 bg-sky-500/15 px-1.5 py-0 text-sky-700 dark:text-sky-300"
-                      >
-                        ~{diffSummary.modifiedPaths.length} diubah
-                      </Badge>
-                    )}
-                  </div>
-                )}
-
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => void runDiffCheck()}
                   disabled={checkingDiff || !githubToken?.trim() || !parsedRepo}
                   title="Cek ulang diff"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border/75 bg-background/80 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+                  aria-label="Cek ulang diff"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border/75 bg-background/80 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
                 >
                   <RefreshCw className={cn('h-3.5 w-3.5', checkingDiff && 'animate-spin')} />
                 </button>
@@ -569,7 +721,7 @@ export function GitHubPushDialog({
                   <button
                     type="button"
                     onClick={() => setShowFiles((s) => !s)}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-border/75 bg-background/80 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-border/75 bg-background/80 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground"
                   >
                     {showFiles ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                     <span>Detail</span>
@@ -577,6 +729,35 @@ export function GitHubPushDialog({
                 )}
               </div>
             </div>
+
+            {diffSummary && diffSummary.hasChanges && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                {diffSummary.addedPaths.length > 0 && (
+                  <Badge
+                    variant="outline"
+                    className="border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0 text-emerald-700 dark:text-emerald-300"
+                  >
+                    +{diffSummary.addedPaths.length} baru
+                  </Badge>
+                )}
+                {diffSummary.modifiedPaths.length > 0 && (
+                  <Badge
+                    variant="outline"
+                    className="border-sky-500/35 bg-sky-500/15 px-1.5 py-0 text-sky-700 dark:text-sky-300"
+                  >
+                    ~{diffSummary.modifiedPaths.length} diubah
+                  </Badge>
+                )}
+                {deletedDiffCount > 0 && (
+                  <Badge
+                    variant="outline"
+                    className="border-rose-500/35 bg-rose-500/15 px-1.5 py-0 text-rose-700 dark:text-rose-300"
+                  >
+                    -{deletedDiffCount} dihapus
+                  </Badge>
+                )}
+              </div>
+            )}
 
             {showFiles && diffSummary?.hasChanges && (
               <div className="mt-2.5 max-h-36 space-y-1 overflow-y-auto rounded-xl border border-border/70 bg-background/85 p-2 font-mono text-[10.5px]">
@@ -590,6 +771,12 @@ export function GitHubPushDialog({
                   <div key={`mod-${p}`} className="flex items-center gap-2 text-sky-700 dark:text-sky-300">
                     <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[9px] font-semibold">MOD</span>
                     <span className="truncate">{p}</span>
+                  </div>
+                ))}
+                {(diffSummary.deletedPaths || []).map((p) => (
+                  <div key={`del-${p}`} className="flex items-center gap-2 text-rose-700 dark:text-rose-300">
+                    <span className="shrink-0 rounded bg-rose-500/15 px-1 text-[9px] font-semibold">DEL</span>
+                    <span className="truncate line-through">{p}</span>
                   </div>
                 ))}
               </div>
@@ -663,7 +850,7 @@ export function GitHubPushDialog({
             </div>
 
             <Textarea
-              rows={commitStyle === 'detail' ? 5 : 2}
+              rows={commitStyle === 'detail' ? 5 : 3}
               value={commitMessage}
               onChange={(e) => setCommitMessage(e.target.value)}
               disabled={noChangesBlocked}
@@ -674,7 +861,7 @@ export function GitHubPushDialog({
                     ? 'feat(ui): elevate ChatPane and add mobile quote popover'
                     : 'feat(ui): elevate ChatPane and add mobile quote popover\n\n- Perbaiki posisi popover agar tidak bentrok di Android\n- Tambah AI commit generator dengan mode singkat & detail'
               }
-              className="resize-y rounded-xl border-border/80 bg-background/80 font-mono text-xs leading-relaxed"
+              className="min-h-[76px] resize-y rounded-xl border-border/80 bg-background/80 font-mono text-xs leading-relaxed"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
@@ -684,8 +871,8 @@ export function GitHubPushDialog({
               </span>
               <span className="font-mono">
                 {diffSummary?.hasChanges
-                  ? `${changedCount} berubah · ${diffSummary.unchangedCount} sama`
-                  : `${pushableFiles.length} file di workspace`}
+                  ? `${changedCount} berubah · ${totalProjectFilesCount} total repo/VM`
+                  : `${totalProjectFilesCount} total repo/VM · ${pushableFiles.length} di editor`}
               </span>
             </div>
           </div>
@@ -736,13 +923,19 @@ export function GitHubPushDialog({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-border/75 bg-card/95 px-4 py-3 sm:px-6 sm:py-3.5">
+        {/* Footer (Mobile-Safe Sticky) */}
+        <div className="shrink-0 flex flex-col gap-2 border-t border-border/75 bg-card/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-3.5">
           <span className="hidden truncate font-mono text-[11px] text-muted-foreground sm:inline">
             {parsedRepo ? `${parsedRepo.owner}/${parsedRepo.repo} → ${branch || 'main'}` : 'Target belum dipilih'}
           </span>
-          <div className="ml-auto flex items-center gap-2">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} className="rounded-xl">
+          <div className="grid w-full grid-cols-2 gap-2 sm:ml-auto sm:flex sm:w-auto sm:items-center">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={pushing}
+              className="h-10 w-full rounded-xl sm:h-9 sm:w-auto sm:px-4"
+            >
               Tutup
             </Button>
             <Button
@@ -753,20 +946,26 @@ export function GitHubPushDialog({
                 generating ||
                 checkingDiff ||
                 noChangesBlocked ||
-                pushableFiles.length === 0
+                (pushableFiles.length === 0 && effectiveDeletedPaths.length === 0)
               }
               title={noChangesBlocked ? 'Tidak ada perubahan file untuk di-push' : 'Commit & Push ke GitHub'}
-              className="gap-1.5 rounded-xl px-4 shadow-sm"
+              className="h-10 w-full gap-1.5 rounded-xl px-3 text-xs shadow-sm sm:h-9 sm:w-auto sm:px-4 sm:text-sm"
             >
               {pushing ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Pushing...</span>
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                  <span className="truncate">Pushing...</span>
                 </>
               ) : (
                 <>
-                  <UploadCloud className="h-4 w-4" />
-                  <span>{noChangesBlocked ? 'Tidak Ada Perubahan' : 'Push ke GitHub'}</span>
+                  <UploadCloud className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
+                    {noChangesBlocked
+                      ? 'Up to Date'
+                      : changedCount > 0
+                        ? `Push (${changedCount})`
+                        : 'Push ke GitHub'}
+                  </span>
                 </>
               )}
             </Button>

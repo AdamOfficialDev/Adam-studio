@@ -1234,16 +1234,18 @@ async function extractWorkspaceDiffFromDaytona({
     "const ignoreFile=new Set(['package-lock.json','pnpm-lock.yaml','yarn.lock','bun.lockb','.adam-pkg-hash','.adam-project-id']);",
     `const knownSet=new Set(${JSON.stringify(knownSetArr)});`,
     `const isVm=${Boolean(isVmBacked)};`,
+    "const gitDirtySet=new Set();const gitDeleted=[];",
+    "if(isVm&&fs.existsSync(path.join(root,'.git'))){try{const {execSync}=require('child_process');const raw=execSync('git status --porcelain -uall',{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore'],maxBuffer:4*1024*1024});for(const ln of String(raw||'').split('\n')){if(!ln||ln.length<4)continue;const st=ln.slice(0,2);let rp=ln.slice(3).trim();if(rp.includes(' -> '))rp=rp.split(' -> ').pop().trim();rp=rp.replace(/^\"|\"$/g,'').replace(/\\/g,'/');if(!rp||rp.startsWith('.git/')||rp.startsWith('node_modules/'))continue;if(st.includes('D'))gitDeleted.push(rp);else gitDirtySet.add(rp);}}catch{}}",
     "const allExisting=[];const readable=[];",
     "function walk(dir){for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(ent.isDirectory()){if(!ignoreDir.has(ent.name))walk(path.join(dir,ent.name));}else if(ent.isFile()){if(ent.name==='.adam-pkg-hash'||ent.name==='.adam-project-id')continue;const fp=path.join(dir,ent.name);const rel=path.relative(root,fp).replace(/\\/g,'/');allExisting.push(rel);if(ignoreFile.has(ent.name)||ignoreExt.test(ent.name))continue;const st=fs.statSync(fp);if(st.size<=180000){readable.push(rel);}}}}",
     "if(fs.existsSync(root))walk(root);",
     "allExisting.sort((a,b)=>a.localeCompare(b));",
     "const coreCfg=/^(package\.json|tsconfig.*\.json|vite\.config\..*|next\.config\..*|index\.html)$/i;",
-    "const targetPaths=isVm?readable.filter(p=>knownSet.has(p)||coreCfg.test(p)):readable;",
+    "const targetPaths=isVm?readable.filter(p=>knownSet.has(p)||gitDirtySet.has(p)||coreCfg.test(p)):readable;",
     "const prio=/^(package\.json|tsconfig|vite\.config|next\.config|index\.html|src\/|app\/|api\/|server\/)/i;",
-    "targetPaths.sort((a,b)=>((prio.test(a)?0:1)-(prio.test(b)?0:1))||a.localeCompare(b));",
+    "targetPaths.sort((a,b)=>((gitDirtySet.has(a)?0:1)-(gitDirtySet.has(b)?0:1))||((prio.test(a)?0:1)-(prio.test(b)?0:1))||a.localeCompare(b));",
     "const files=targetPaths.slice(0," + maxFiles + ").map(p=>({path:p,content:fs.readFileSync(path.join(root,p),'utf8')}));",
-    "console.log(JSON.stringify({totalFiles:allExisting.length,allPaths:allExisting.slice(0,8000),files}));",
+    "console.log(JSON.stringify({totalFiles:allExisting.length,allPaths:allExisting.slice(0,8000),files,gitDeleted}));",
   ].join('');
 
   try {
@@ -1262,11 +1264,16 @@ async function extractWorkspaceDiffFromDaytona({
     const allPaths = Array.isArray(parsed.allPaths) ? parsed.allPaths : files.map((f) => f.path);
     const totalFiles = typeof parsed.totalFiles === 'number' ? parsed.totalFiles : allPaths.length;
     const presentSet = new Set(allPaths);
-    const deletedPaths =
+    const gitDeleted = Array.isArray(parsed.gitDeleted) ? parsed.gitDeleted : [];
+    const deletedSet = new Set(
       Array.isArray(knownPaths) && totalFiles <= 8000
         ? knownPaths.filter((p) => p && !presentSet.has(p) && !String(p).startsWith('node_modules/'))
-        : [];
-    return { syncedFiles: files, deletedPaths, allPaths, totalFiles };
+        : []
+    );
+    for (const gd of gitDeleted) {
+      if (gd && !presentSet.has(gd)) deletedSet.add(gd);
+    }
+    return { syncedFiles: files, deletedPaths: Array.from(deletedSet), allPaths, totalFiles };
   } catch {
     return { syncedFiles: [], deletedPaths: [], allPaths: [], totalFiles: 0 };
   }
@@ -1315,7 +1322,7 @@ export async function handleDaytonaAction({ action, body = {}, apiKey, apiUrl, g
   let effectiveSandboxId = String(body?.sandboxId || '').trim();
   if (
     !effectiveSandboxId &&
-    ['deploy-preview', 'clone-github', 'exec', 'sync'].includes(String(action || ''))
+    ['deploy-preview', 'clone-github', 'exec', 'sync', 'extract-diff'].includes(String(action || ''))
   ) {
     effectiveSandboxId = await findReusableDaytonaSandbox({
       projectId: body?.projectId || '',
@@ -1387,6 +1394,32 @@ export async function handleDaytonaAction({ action, body = {}, apiKey, apiUrl, g
     });
     return { status: 200, payload: out };
   }
+  if (action === 'extract-diff') {
+    if (!safeBody?.sandboxId) {
+      return {
+        status: 400,
+        payload: { ok: false, message: 'sandboxId wajib diisi untuk extract-diff.' },
+      };
+    }
+    const diffRes = await extractWorkspaceDiffFromDaytona({
+      sandboxId: safeBody.sandboxId,
+      knownPaths: Array.isArray(body?.knownPaths) ? body.knownPaths : [],
+      isVmBacked: Boolean(body?.isVmBacked),
+      maxFiles: Number(body?.maxFiles) > 0 ? Number(body.maxFiles) : 250,
+      apiKey: cfg.apiKey,
+      apiUrl: cfg.apiUrl,
+      signal,
+    });
+    return {
+      status: 200,
+      payload: {
+        ok: true,
+        sandboxId: safeBody.sandboxId,
+        ...diffRes,
+      },
+    };
+  }
+
   if (action === 'deploy-preview') {
     const out = await deployAndPreviewDaytona({
       sandboxId: safeBody?.sandboxId,

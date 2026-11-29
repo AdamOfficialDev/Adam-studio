@@ -301,11 +301,41 @@ function normalizePushFiles(files) {
     );
 }
 
-async function analyzeWorkspaceDiff({ token, owner, repo, branch, files, createBranch = true }) {
+function normalizeDeletedPaths(deletedPaths, includeWorkflows = true) {
+  return Array.from(
+    new Set(
+      (Array.isArray(deletedPaths) ? deletedPaths : [])
+        .map((p) => String(p || "").replace(/^\/+/, "").trim())
+        .filter(
+          (p) =>
+            p &&
+            !p.includes("..") &&
+            !p.startsWith(".git/") &&
+            !p.startsWith("node_modules/") &&
+            !p.startsWith("dist/") &&
+            (includeWorkflows || !p.toLowerCase().startsWith(".github/workflows/"))
+        )
+    )
+  );
+}
+
+async function analyzeWorkspaceDiff({
+  token,
+  owner,
+  repo,
+  branch,
+  files,
+  deletedPaths = [],
+  includeWorkflows = true,
+  createBranch = true,
+}) {
   if (!token) throw new Error("GitHub PAT wajib diisi terlebih dahulu.");
   if (!owner || !repo) throw new Error("Owner dan nama repository wajib diisi.");
-  const validFiles = normalizePushFiles(files);
-  if (validFiles.length === 0) {
+  const validFiles = normalizePushFiles(files).filter(
+    (f) => includeWorkflows || !f.path.toLowerCase().startsWith(".github/workflows/")
+  );
+  const validDeletedPaths = normalizeDeletedPaths(deletedPaths, includeWorkflows);
+  if (validFiles.length === 0 && validDeletedPaths.length === 0) {
     throw new Error("Tidak ada file workspace yang valid untuk dibandingkan.");
   }
 
@@ -398,10 +428,15 @@ async function analyzeWorkspaceDiff({ token, owner, repo, branch, files, createB
     }
   }
 
+  const validPathSet = new Set(validFiles.map((f) => f.path));
+  const deleted = isEmptyRepo
+    ? []
+    : validDeletedPaths.filter((p) => !validPathSet.has(p) && remoteBlobMap.has(p));
+
   const changedFiles = [...added, ...modified];
-  const hasWorkflowChanges = changedFiles.some((f) =>
-    f.path.toLowerCase().startsWith(".github/workflows/")
-  );
+  const hasWorkflowChanges =
+    changedFiles.some((f) => f.path.toLowerCase().startsWith(".github/workflows/")) ||
+    deleted.some((p) => p.toLowerCase().startsWith(".github/workflows/"));
   const missingWorkflowScope = Boolean(
     hasWorkflowChanges &&
       Array.isArray(repoRes.oauthScopes) &&
@@ -419,11 +454,13 @@ async function analyzeWorkspaceDiff({ token, owner, repo, branch, files, createB
     baseCommitSha,
     baseTreeSha,
     totalFiles: validFiles.length,
+    repoTotalFiles: remoteBlobMap.size,
     unchangedCount,
     addedPaths: added.map((f) => f.path),
     modifiedPaths: modified.map((f) => f.path),
+    deletedPaths: deleted,
     changedFiles,
-    hasChanges: changedFiles.length > 0,
+    hasChanges: changedFiles.length > 0 || deleted.length > 0,
     hasWorkflowChanges,
     missingWorkflowScope,
   };
@@ -436,6 +473,8 @@ async function pushWorkspaceToGitHub({
   branch,
   message,
   files,
+  deletedPaths = [],
+  includeWorkflows = true,
   createBranch = true,
 }) {
   if (!message || !String(message).trim()) {
@@ -448,6 +487,8 @@ async function pushWorkspaceToGitHub({
     repo,
     branch,
     files,
+    deletedPaths,
+    includeWorkflows,
     createBranch,
   });
 
@@ -532,6 +573,17 @@ async function pushWorkspaceToGitHub({
     treeEntries.push(...createdBlobs);
   }
 
+  if (!diff.isEmptyRepo && Array.isArray(diff.deletedPaths) && diff.deletedPaths.length > 0) {
+    for (const delPath of diff.deletedPaths) {
+      treeEntries.push({
+        path: delPath,
+        mode: "100644",
+        type: "blob",
+        sha: null,
+      });
+    }
+  }
+
   const newTreeRes = await ghApiJson(
     `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees`,
     token,
@@ -607,9 +659,11 @@ async function pushWorkspaceToGitHub({
     branch: targetBranch,
     commitUrl: `https://github.com/${owner}/${repo}/commit/${newSha}`,
     branchUrl: `https://github.com/${owner}/${repo}/tree/${targetBranch}`,
-    filesPushed: diff.changedFiles.length,
+    filesPushed: diff.changedFiles.length + (diff.deletedPaths?.length || 0),
     addedCount: diff.addedPaths.length,
     modifiedCount: diff.modifiedPaths.length,
+    deletedCount: diff.deletedPaths?.length || 0,
+    repoTotalFiles: diff.repoTotalFiles,
     createdBranch,
   };
 }
@@ -623,6 +677,8 @@ export async function handleGitHubAction({ action, body, token }) {
         repo: body?.repo,
         branch: body?.branch,
         files: body?.files,
+        deletedPaths: body?.deletedPaths,
+        includeWorkflows: body?.includeWorkflows !== false,
         createBranch: body?.createBranch !== false,
       });
       return {
@@ -634,9 +690,11 @@ export async function handleGitHubAction({ action, body, token }) {
           createdBranch: diff.createdBranch,
           isEmptyRepo: diff.isEmptyRepo,
           totalFiles: diff.totalFiles,
+          repoTotalFiles: diff.repoTotalFiles,
           unchangedCount: diff.unchangedCount,
           addedPaths: diff.addedPaths,
           modifiedPaths: diff.modifiedPaths,
+          deletedPaths: diff.deletedPaths,
           hasChanges: diff.hasChanges,
           hasWorkflowChanges: diff.hasWorkflowChanges,
           missingWorkflowScope: diff.missingWorkflowScope,
@@ -662,6 +720,8 @@ export async function handleGitHubAction({ action, body, token }) {
         branch: body?.branch,
         message: body?.message,
         files: body?.files,
+        deletedPaths: body?.deletedPaths,
+        includeWorkflows: body?.includeWorkflows !== false,
         createBranch: body?.createBranch !== false,
       });
       return { status: 200, payload: pushed };

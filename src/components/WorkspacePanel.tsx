@@ -2281,6 +2281,39 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         activeModel={activeModel}
         apiKey={geminiApiKey}
         demoMode={demoMode}
+        deletedPaths={workspace.deletedPaths || []}
+        isVmBacked={Boolean(
+          (workspace as { isVmBacked?: boolean }).isVmBacked ||
+            workspace.vmBacked ||
+            (workspace.vmFileTree && workspace.vmFileTree.length > 0)
+        )}
+        vmTotalFiles={workspace.vmTotalFiles || workspace.vmFileTree?.length || 0}
+        daytonaSandboxId={workspace.daytonaSandboxId}
+        daytonaApiKey={daytonaApiKey}
+        daytonaApiUrl={daytonaApiUrl}
+        onSyncVmFiles={(syncedFiles, _vmDeletedPaths, allPaths, totalFiles) => {
+          if (syncedFiles.length > 0 && onImportFiles) {
+            onImportFiles(syncedFiles, {
+              sandboxId: workspace.daytonaSandboxId,
+              vmFileTree: allPaths,
+              vmTotalFiles: totalFiles,
+            });
+          } else if (onUpdateSandbox && allPaths && allPaths.length > 0) {
+            onUpdateSandbox({
+              sandboxId: workspace.daytonaSandboxId,
+              vmFileTree: allPaths,
+              vmTotalFiles: totalFiles,
+            });
+          }
+        }}
+        onPushSuccess={() => {
+          if (onUpdateSandbox) {
+            onUpdateSandbox({
+              sandboxId: workspace.daytonaSandboxId,
+              clearDeleted: true,
+            });
+          }
+        }}
       />
 </aside>
   );
