@@ -701,39 +701,130 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
       if (!p) return { ok: false, summary: 'Path kosong', response: { error: 'Path wajib diisi' } };
       const language = detectWsLang(p);
       files[p] = { path: p, content, language, updatedAt: Date.now() };
+      if (workspaceState.deletedPaths instanceof Set) {
+        workspaceState.deletedPaths.delete(p);
+      } else if (Array.isArray(workspaceState.deletedPaths)) {
+        workspaceState.deletedPaths = workspaceState.deletedPaths.filter((d) => d !== p);
+      }
       if (Array.isArray(workspaceState.vmFileTree) && !workspaceState.vmFileTree.includes(p)) {
         workspaceState.vmFileTree = [...workspaceState.vmFileTree, p].sort();
       }
       sendEvent('workspace_file', { action: 'write', path: p, content, language });
+      let syncedToVm = false;
+      if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
+        const wr = await writeDaytonaFile({
+          sandboxId: workspaceState.daytonaSandboxId,
+          filePath: p,
+          content,
+          projectId: workspaceState.projectId || '',
+          apiKey: daytonaConfig.apiKey,
+          apiUrl: daytonaConfig.apiUrl,
+          signal,
+        }).catch(() => null);
+        syncedToVm = Boolean(wr?.ok);
+      }
       return {
         ok: true,
-        summary: "Menulis " + p + " (" + content.split("\n").length + " baris)",
-        response: { ok: true, path: p, bytes: content.length },
+        summary: "Menulis " + p + " (" + content.split("\n").length + " baris)" + (syncedToVm ? " [VM synced]" : ""),
+        response: { ok: true, path: p, bytes: content.length, syncedToVm },
       };
     }
 
     if (name === 'workspace_patch_file') {
       const p = normWsPath(args?.path);
-      if (!files[p]) {
-        return { ok: false, summary: "Patch gagal: " + p, response: { error: "File tidak ditemukan." } };
+      if (!p) return { ok: false, summary: 'Path kosong', response: { error: 'Path wajib diisi' } };
+      const fetched = await fetchFullWorkspaceFileContent(p, {
+        files,
+        workspaceState,
+        daytonaConfig,
+        githubProject,
+        githubToken,
+        signal,
+      });
+      if (!fetched.ok || typeof fetched.content !== "string") {
+        return {
+          ok: false,
+          summary: "Patch gagal: " + p,
+          response: { error: fetched.error || "File tidak ditemukan." },
+        };
       }
+      const currentContent = fetched.content;
       const search = String(args?.search ?? '');
       const replace = String(args?.replace ?? '');
-      if (!search || !files[p].content.includes(search)) {
-        return { ok: false, summary: "Search tidak cocok di " + p, response: { error: "Blok search tidak ditemukan." } };
+      if (!search || !currentContent.includes(search)) {
+        return {
+          ok: false,
+          summary: "Search tidak cocok di " + p,
+          response: { error: "Blok search tidak ditemukan. Panggil workspace_read_file terlebih dahulu untuk melihat isi terbaru." },
+        };
       }
-      const nextContent = files[p].content.replace(search, replace);
-      files[p] = { ...files[p], content: nextContent, updatedAt: Date.now() };
-      sendEvent('workspace_file', { action: 'write', path: p, content: nextContent, language: files[p].language });
-      return { ok: true, summary: "Patch " + p + " sukses", response: { ok: true, path: p } };
+      const nextContent = currentContent.replace(search, () => replace);
+      const language = files[p]?.language || detectWsLang(p);
+      files[p] = { path: p, content: nextContent, language, updatedAt: Date.now() };
+      if (workspaceState.deletedPaths instanceof Set) {
+        workspaceState.deletedPaths.delete(p);
+      } else if (Array.isArray(workspaceState.deletedPaths)) {
+        workspaceState.deletedPaths = workspaceState.deletedPaths.filter((d) => d !== p);
+      }
+      if (Array.isArray(workspaceState.vmFileTree) && !workspaceState.vmFileTree.includes(p)) {
+        workspaceState.vmFileTree = [...workspaceState.vmFileTree, p].sort();
+      }
+      sendEvent('workspace_file', { action: 'write', path: p, content: nextContent, language });
+      let syncedToVm = false;
+      if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
+        const wr = await writeDaytonaFile({
+          sandboxId: workspaceState.daytonaSandboxId,
+          filePath: p,
+          content: nextContent,
+          projectId: workspaceState.projectId || '',
+          apiKey: daytonaConfig.apiKey,
+          apiUrl: daytonaConfig.apiUrl,
+          signal,
+        }).catch(() => null);
+        syncedToVm = Boolean(wr?.ok);
+      }
+      return {
+        ok: true,
+        summary: "Patch " + p + " sukses" + (syncedToVm ? " [VM synced]" : ""),
+        response: { ok: true, path: p, syncedToVm },
+      };
     }
 
     if (name === 'workspace_delete_file') {
       const p = normWsPath(args?.path);
-      if (!files[p]) return { ok: false, summary: "File tidak ada: " + p, response: { error: "Not found" } };
+      const inTree =
+        (Array.isArray(workspaceState.vmFileTree) && workspaceState.vmFileTree.includes(p)) ||
+        (Array.isArray(githubProject?.treePaths) && githubProject.treePaths.includes(p));
+      if (!files[p] && !inTree) {
+        return { ok: false, summary: "File tidak ada: " + p, response: { error: "Not found" } };
+      }
       delete files[p];
+      if (workspaceState.deletedPaths instanceof Set) {
+        workspaceState.deletedPaths.add(p);
+      } else if (Array.isArray(workspaceState.deletedPaths)) {
+        if (!workspaceState.deletedPaths.includes(p)) workspaceState.deletedPaths.push(p);
+      }
+      if (Array.isArray(workspaceState.vmFileTree)) {
+        workspaceState.vmFileTree = workspaceState.vmFileTree.filter((item) => item !== p);
+      }
       sendEvent('workspace_file', { action: 'delete', path: p });
-      return { ok: true, summary: "Menghapus " + p, response: { ok: true, path: p } };
+      let deletedFromVm = false;
+      if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
+        const dr = await deleteDaytonaFile({
+          sandboxId: workspaceState.daytonaSandboxId,
+          filePath: p,
+          projectId: workspaceState.projectId || '',
+          apiKey: daytonaConfig.apiKey,
+          apiUrl: daytonaConfig.apiUrl,
+          signal,
+        }).catch(() => null);
+        deletedFromVm = Boolean(dr?.ok);
+      }
+      return {
+        ok: true,
+        summary: "Menghapus " + p + (deletedFromVm ? " [VM synced]" : ""),
+        response: { ok: true, path: p, deletedFromVm },
+      };
     }
 
     if (name === 'workspace_verify_project') {

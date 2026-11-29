@@ -38,6 +38,7 @@ interface GitHubPushDialogProps {
   onOpenChange: (open: boolean) => void;
   files: WorkspaceCommitFile[];
   deletedPaths?: string[];
+  dirtyPaths?: string[];
   isVmBacked?: boolean;
   vmTotalFiles?: number;
   daytonaSandboxId?: string;
@@ -120,6 +121,7 @@ export function GitHubPushDialog({
   onOpenChange,
   files,
   deletedPaths = [],
+  dirtyPaths = [],
   isVmBacked = false,
   vmTotalFiles = 0,
   daytonaSandboxId,
@@ -202,16 +204,17 @@ export function GitHubPushDialog({
       const mergedMap = new Map<string, WorkspaceCommitFile>();
       for (const f of files) mergedMap.set(f.path, f);
       const delSet = new Set<string>(deletedPaths || []);
+      const dirtySet = new Set<string>(dirtyPaths || []);
 
-      if (isVmBacked && daytonaSandboxId && daytonaApiKey) {
+      if (isVmBacked && daytonaSandboxId) {
         try {
           const sbRes = await fetch('/api/sandbox', {
             method: 'POST',
             signal,
             headers: {
               'Content-Type': 'application/json',
-              'x-daytona-api-key': daytonaApiKey,
-              ...(daytonaApiUrl ? { 'x-daytona-api-url': daytonaApiUrl } : {}),
+              ...(daytonaApiKey?.trim() ? { 'x-daytona-api-key': daytonaApiKey.trim() } : {}),
+              ...(daytonaApiUrl?.trim() ? { 'x-daytona-api-url': daytonaApiUrl.trim() } : {}),
             },
             body: JSON.stringify({
               action: 'extract-diff',
@@ -231,20 +234,23 @@ export function GitHubPushDialog({
             if (sbData.ok) {
               const synced = Array.isArray(sbData.syncedFiles) ? sbData.syncedFiles : [];
               const vmDel = Array.isArray(sbData.deletedPaths) ? sbData.deletedPaths : [];
-              for (const sf of synced) {
+              const safeSynced = synced.filter(
+                (sf) => !dirtySet.has(sf.path) && !delSet.has(sf.path)
+              );
+              for (const sf of safeSynced) {
                 mergedMap.set(sf.path, sf);
-                delSet.delete(sf.path);
               }
-              for (const dp of vmDel) {
+              const safeVmDel = vmDel.filter((dp) => !dirtySet.has(dp));
+              for (const dp of safeVmDel) {
                 mergedMap.delete(dp);
                 delSet.add(dp);
               }
               if (typeof sbData.totalFiles === 'number' && sbData.totalFiles > 0) {
                 setKnownVmTotalFiles(sbData.totalFiles);
               }
-              setVmSyncedFiles(synced);
-              setVmSyncedDeleted(vmDel);
-              onSyncVmFiles?.(synced, vmDel, sbData.allPaths, sbData.totalFiles);
+              setVmSyncedFiles(safeSynced);
+              setVmSyncedDeleted(safeVmDel);
+              onSyncVmFiles?.(safeSynced, safeVmDel, sbData.allPaths, sbData.totalFiles);
             }
           }
         } catch (err) {
@@ -271,6 +277,7 @@ export function GitHubPushDialog({
       daytonaApiUrl,
       daytonaSandboxId,
       deletedPaths,
+      dirtyPaths,
       files,
       includeWorkflows,
       isVmBacked,
@@ -363,6 +370,8 @@ export function GitHubPushDialog({
       if (defaultBranch && !branch) setBranch(defaultBranch);
       setError(null);
       setResult(null);
+      setVmSyncedFiles(null);
+      setVmSyncedDeleted(null);
     } else {
       genAbortRef.current?.abort();
       diffAbortRef.current?.abort();

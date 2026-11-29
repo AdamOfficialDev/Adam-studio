@@ -1137,6 +1137,18 @@ export const WorkspacePanel = memo(function WorkspacePanel({
     }
   };
 
+  const dirtyEditorPaths = useMemo(() => {
+    if (!isVmBacked || !effectiveSandboxId) return [];
+    const snap = lastSyncedSnapshotRef.current;
+    const dirty: string[] = [];
+    for (const f of Object.values(workspace.files)) {
+      if (!snap.has(f.path) || snap.get(f.path) !== f.content) {
+        dirty.push(f.path);
+      }
+    }
+    return dirty;
+  }, [effectiveSandboxId, isVmBacked, workspace.files]);
+
   const viewportWidthClass =
     viewport === 'mobile'
       ? 'w-[375px] max-w-full'
@@ -2307,6 +2319,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         apiKey={geminiApiKey}
         demoMode={demoMode}
         deletedPaths={workspace.deletedPaths || []}
+        dirtyPaths={dirtyEditorPaths}
         isVmBacked={Boolean(
           (workspace as { isVmBacked?: boolean }).isVmBacked ||
             workspace.vmBacked ||
@@ -2317,6 +2330,9 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         daytonaApiKey={daytonaApiKey}
         daytonaApiUrl={daytonaApiUrl}
         onSyncVmFiles={(syncedFiles, _vmDeletedPaths, allPaths, totalFiles) => {
+          for (const sf of syncedFiles) {
+            lastSyncedSnapshotRef.current.set(sf.path, sf.content);
+          }
           if (syncedFiles.length > 0 && onImportFiles) {
             onImportFiles(syncedFiles, {
               sandboxId: workspace.daytonaSandboxId,
@@ -2332,6 +2348,9 @@ export const WorkspacePanel = memo(function WorkspacePanel({
           }
         }}
         onPushSuccess={() => {
+          for (const f of Object.values(workspace.files)) {
+            lastSyncedSnapshotRef.current.set(f.path, f.content);
+          }
           if (onUpdateSandbox) {
             onUpdateSandbox({
               sandboxId: workspace.daytonaSandboxId,

@@ -1279,8 +1279,10 @@ const ignoreExt = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|w
 const ignoreFile = new Set(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', '.adam-pkg-hash', '.adam-project-id']);
 const knownSet = new Set(${JSON.stringify(knownSetArr)});
 const isVm = ${Boolean(isVmBacked)};
+let hasGit = false;
 const gitDirtySet = new Set(); const gitDeleted = [];
 if (isVm && fs.existsSync(path.join(root, '.git'))) {
+  hasGit = true;
   try {
     const { execSync } = require('child_process');
     const raw = execSync('git status --porcelain -uall', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * 1024 * 1024 });
@@ -1313,7 +1315,7 @@ function walk(dir) {
 if (fs.existsSync(root)) walk(root);
 allExisting.sort((a, b) => a.localeCompare(b));
 const coreCfg = /^(package\.json|tsconfig.*\.json|vite\.config\..*|next\.config\..*|index\.html)$/i;
-const targetPaths = isVm ? readable.filter((p) => knownSet.has(p) || gitDirtySet.has(p) || coreCfg.test(p)) : readable;
+const targetPaths = isVm ? (hasGit ? readable.filter((p) => gitDirtySet.has(p)) : readable.filter((p) => knownSet.has(p) || gitDirtySet.has(p) || coreCfg.test(p))) : readable;
 const prio = /^(package\.json|tsconfig|vite\.config|next\.config|index\.html|src\/|app\/|api\/|server\/)/i;
 targetPaths.sort((a, b) => ((gitDirtySet.has(a) ? 0 : 1) - (gitDirtySet.has(b) ? 0 : 1)) || ((prio.test(a) ? 0 : 1) - (prio.test(b) ? 0 : 1)) || a.localeCompare(b));
 const files = targetPaths.slice(0, ${safeMax}).map((p) => ({ path: p, content: fs.readFileSync(path.join(root, p), 'utf8') }));
