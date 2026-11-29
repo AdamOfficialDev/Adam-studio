@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import {
   THINKING_LEVEL_META,
+  getModelInfo,
   getModelThinkingCapabilities,
   resolveValidThinkingLevel,
 } from '@/lib/models';
@@ -76,6 +77,7 @@ interface ChatComposerProps {
   onOpenWorkspace?: () => void;
   onOpenDevicePanel?: () => void;
   connectedDeviceName?: string | null;
+  onOpenModelDialog?: () => void;
 }
 
 const TEXT_EXTENSIONS = new Set([
@@ -252,6 +254,7 @@ export const ChatComposer = memo(function ChatComposer({
   onOpenWorkspace,
   onOpenDevicePanel,
   connectedDeviceName,
+  onOpenModelDialog,
 }: ChatComposerProps) {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -841,6 +844,7 @@ const handleEnhancePrompt = async () => {
   };
 
   const activePersona = PERSONA_PRESETS.find((p) => p.id === settings.activePersonaId);
+  const modelInfo = useMemo(() => getModelInfo(model), [model]);
   const textDraftTokens = estimateTokens(input);
   const filesTotalTokens = attachments.reduce((acc, a) => acc + (a.tokenCount ?? 0), 0);
   const totalDraftTokens = textDraftTokens + filesTotalTokens;
@@ -1369,6 +1373,32 @@ const handleEnhancePrompt = async () => {
                 </Button>
               </PopoverTrigger>
               <PopoverContent align="start" className="w-[calc(100vw-2rem)] max-w-xs space-y-3.5">
+                {onOpenModelDialog && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold">Model AI</div>
+                    <button
+                      type="button"
+                      disabled={isStreaming}
+                      onClick={() => {
+                        setMobileToolsOpen(false);
+                        onOpenModelDialog();
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/80 bg-background/70 px-2.5 py-2 text-left text-xs transition-colors hover:border-primary/45 hover:bg-accent disabled:opacity-60"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" />
+                        <span className="truncate font-medium">{modelInfo.name}</span>
+                        {modelInfo.isNew && (
+                          <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-500">
+                            New
+                          </span>
+                        )}
+                      </span>
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                    </button>
+                  </div>
+                )}
+
                 <div className="space-y-1.5">
                   <div className="text-xs font-semibold">Alat Cepat</div>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -1637,8 +1667,8 @@ const handleEnhancePrompt = async () => {
         </div>
 
         {/* Desktop Toolbar */}
-        <div className="mt-1.5 hidden items-center justify-between gap-1.5 border-t border-border/40 pt-2 sm:flex">
-          <div className="flex flex-wrap items-center gap-1">
+        <div className="mt-1.5 hidden items-end justify-between gap-2 border-t border-border/40 pt-2 sm:flex">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
             <input
               ref={fileInputRef}
               type="file"
@@ -2048,11 +2078,31 @@ const handleEnhancePrompt = async () => {
             </Popover>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             {totalDraftTokens > 0 && (
-              <span className="font-mono text-[10px] text-muted-foreground">
+              <span className="hidden font-mono text-[10px] text-muted-foreground lg:inline">
                 {totalDraftTokens.toLocaleString()} tok
               </span>
+            )}
+
+            {onOpenModelDialog && (
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={onOpenModelDialog}
+                className="inline-flex h-8 max-w-[190px] items-center gap-1.5 rounded-xl border border-border/75 bg-background/70 px-2.5 text-xs font-medium text-foreground/90 transition-colors hover:border-primary/45 hover:bg-accent/75 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                title={`Model aktif: ${modelInfo.name} (${modelInfo.id}) — klik untuk ganti model`}
+                aria-label={`Pilih model AI, saat ini ${modelInfo.name}`}
+              >
+                <Sparkles className="h-3 w-3 shrink-0 text-primary" />
+                <span className="truncate">{modelInfo.name}</span>
+                {modelInfo.isNew && (
+                  <span className="hidden shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-emerald-400 md:inline">
+                    New
+                  </span>
+                )}
+                <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+              </button>
             )}
 
             <AnimatePresence mode="wait" initial={false}>
@@ -2115,9 +2165,8 @@ const handleEnhancePrompt = async () => {
       </div>
 
       <div className="chat-composer-toolbar mt-1.5 hidden items-center justify-between px-1 text-[10px] text-muted-foreground sm:flex sm:text-[11px]">
-        <span className="inline-flex items-center gap-1 truncate">
-          <Sparkles className="h-3 w-3 shrink-0 text-primary" />
-          <span className="truncate font-mono">{model}</span>
+        <span className="truncate">
+          Enter kirim • Shift+Enter baris baru • / template
         </span>
         <span>Ctrl+K Palette • Ctrl+\ Zen Mode</span>
       </div>
