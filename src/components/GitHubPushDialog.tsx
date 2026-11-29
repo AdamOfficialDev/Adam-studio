@@ -164,6 +164,14 @@ export function GitHubPushDialog({
 
   const genAbortRef = useRef<AbortController | null>(null);
   const diffAbortRef = useRef<AbortController | null>(null);
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const deletedPathsRef = useRef(deletedPaths);
+  deletedPathsRef.current = deletedPaths;
+  const dirtyPathsRef = useRef(dirtyPaths);
+  dirtyPathsRef.current = dirtyPaths;
+  const onSyncVmFilesRef = useRef(onSyncVmFiles);
+  onSyncVmFilesRef.current = onSyncVmFiles;
   const resolvedModel = activeModel || readActiveModelFromStorage();
 
   const parsedRepo = useMemo(() => parseRepoInput(repoInput), [repoInput]);
@@ -201,10 +209,17 @@ export function GitHubPushDialog({
 
   const resolveLatestVmPayload = useCallback(
     async (signal?: AbortSignal) => {
+      const currentFiles = filesRef.current;
       const mergedMap = new Map<string, WorkspaceCommitFile>();
-      for (const f of files) mergedMap.set(f.path, f);
-      const delSet = new Set<string>(deletedPaths || []);
-      const dirtySet = new Set<string>(dirtyPaths || []);
+      for (const f of currentFiles) mergedMap.set(f.path, f);
+      const delSet = new Set<string>(deletedPathsRef.current || []);
+      const dirtySet = new Set<string>(dirtyPathsRef.current || []);
+      let vmSyncResult: {
+        safeSynced: Array<{ path: string; content: string }>;
+        safeVmDel: string[];
+        allPaths?: string[];
+        totalFiles?: number;
+      } | null = null;
 
       if (isVmBacked && daytonaSandboxId) {
         try {
@@ -220,7 +235,7 @@ export function GitHubPushDialog({
               action: 'extract-diff',
               sandboxId: daytonaSandboxId,
               isVmBacked: true,
-              knownPaths: files.map((f) => f.path),
+              knownPaths: currentFiles.map((f) => f.path),
             }),
           });
           if (sbRes.ok) {
@@ -250,7 +265,12 @@ export function GitHubPushDialog({
               }
               setVmSyncedFiles(safeSynced);
               setVmSyncedDeleted(safeVmDel);
-              onSyncVmFiles?.(safeSynced, safeVmDel, sbData.allPaths, sbData.totalFiles);
+              vmSyncResult = {
+                safeSynced,
+                safeVmDel,
+                allPaths: sbData.allPaths,
+                totalFiles: sbData.totalFiles,
+              };
             }
           }
         } catch (err) {
@@ -270,19 +290,10 @@ export function GitHubPushDialog({
       return {
         files: filteredFiles,
         deletedPaths: Array.from(delSet),
+        vmSyncResult,
       };
     },
-    [
-      daytonaApiKey,
-      daytonaApiUrl,
-      daytonaSandboxId,
-      deletedPaths,
-      dirtyPaths,
-      files,
-      includeWorkflows,
-      isVmBacked,
-      onSyncVmFiles,
-    ]
+    [daytonaApiKey, daytonaApiUrl, daytonaSandboxId, includeWorkflows, isVmBacked]
   );
 
   const changedFilesForAi = useMemo(() => {
@@ -294,7 +305,9 @@ export function GitHubPushDialog({
 
   const runDiffCheck = useCallback(async () => {
     diffAbortRef.current?.abort();
-    if (!githubToken?.trim() || !parsedRepo || (pushableFiles.length === 0 && effectiveDeletedPaths.length === 0)) {
+    const hasAnyLocalItem =
+      filesRef.current.length > 0 || (deletedPathsRef.current?.length || 0) > 0;
+    if (!parsedRepo || (!hasAnyLocalItem && !(isVmBacked && daytonaSandboxId))) {
       setDiffSummary(null);
       setDiffError(null);
       setCheckingDiff(false);
@@ -308,12 +321,17 @@ export function GitHubPushDialog({
 
     try {
       const latest = await resolveLatestVmPayload(controller.signal);
+      if (latest.files.length === 0 && latest.deletedPaths.length === 0) {
+        setDiffSummary(null);
+        setDiffError(null);
+        return;
+      }
       const res = await fetch('/api/github', {
         method: 'POST',
         signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
-          'x-github-token': githubToken.trim(),
+          ...(githubToken?.trim() ? { 'x-github-token': githubToken.trim() } : {}),
         },
         body: JSON.stringify({
           action: 'preview-workspace-diff',
@@ -345,22 +363,32 @@ export function GitHubPushDialog({
         hasWorkflowChanges: Boolean(data.hasWorkflowChanges),
         missingWorkflowScope: Boolean(data.missingWorkflowScope),
       });
+      if (latest.vmSyncResult) {
+        onSyncVmFilesRef.current?.(
+          latest.vmSyncResult.safeSynced,
+          latest.vmSyncResult.safeVmDel,
+          latest.vmSyncResult.allPaths,
+          latest.vmSyncResult.totalFiles
+        );
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setDiffSummary(null);
       setDiffError(err instanceof Error ? err.message : 'Gagal memeriksa diff repository.');
     } finally {
-      if (diffAbortRef.current === controller) diffAbortRef.current = null;
-      setCheckingDiff(false);
+      if (diffAbortRef.current === controller) {
+        diffAbortRef.current = null;
+        setCheckingDiff(false);
+      }
     }
   }, [
     branch,
     createBranchIfMissing,
-    effectiveDeletedPaths.length,
+    daytonaSandboxId,
     githubToken,
     includeWorkflows,
+    isVmBacked,
     parsedRepo,
-    pushableFiles.length,
     resolveLatestVmPayload,
   ]);
 
@@ -435,10 +463,7 @@ export function GitHubPushDialog({
     setError(null);
     setResult(null);
 
-    if (!githubToken?.trim()) {
-      setError('GitHub PAT belum diisi. Buka GitHub Connector atau Settings untuk memasukkan PAT.');
-      return;
-    }
+
     if (!parsedRepo) {
       setError('Masukkan target repository dalam format "owner/repo" atau URL GitHub.');
       return;
@@ -463,7 +488,7 @@ export function GitHubPushDialog({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-github-token': githubToken.trim(),
+          ...(githubToken?.trim() ? { 'x-github-token': githubToken.trim() } : {}),
         },
         body: JSON.stringify({
           action: 'push-workspace',
@@ -718,7 +743,7 @@ export function GitHubPushDialog({
                 <button
                   type="button"
                   onClick={() => void runDiffCheck()}
-                  disabled={checkingDiff || !githubToken?.trim() || !parsedRepo}
+                  disabled={checkingDiff || !parsedRepo}
                   title="Cek ulang diff"
                   aria-label="Cek ulang diff"
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border/75 bg-background/80 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"

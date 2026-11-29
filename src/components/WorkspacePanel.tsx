@@ -1149,6 +1149,13 @@ export const WorkspacePanel = memo(function WorkspacePanel({
     return dirty;
   }, [effectiveSandboxId, isVmBacked, workspace.files]);
 
+  const pushableDialogFiles = useMemo(() => {
+    if (!workspace?.files || Object.keys(workspace.files).length === 0) return [];
+    return workspace.files['package.json']
+      ? Object.values(workspace.files).map((f) => ({ path: f.path, content: f.content }))
+      : scaffoldRunnableProjectFiles(workspace.files, workspace.plan?.title);
+  }, [workspace.files, workspace.plan?.title]);
+
   const viewportWidthClass =
     viewport === 'mobile'
       ? 'w-[375px] max-w-full'
@@ -2305,13 +2312,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
       <GitHubPushDialog
         open={pushDialogOpen}
         onOpenChange={setPushDialogOpen}
-        files={
-          !workspace?.files || Object.keys(workspace.files).length === 0
-            ? []
-            : workspace.files['package.json']
-              ? Object.values(workspace.files).map((f) => ({ path: f.path, content: f.content }))
-              : scaffoldRunnableProjectFiles(workspace.files, workspace.plan?.title)
-        }
+        files={pushableDialogFiles}
         githubToken={githubToken}
         defaultRepoSlug={githubProject?.owner && githubProject?.repo ? `${githubProject.owner}/${githubProject.repo}` : ""}
         defaultBranch={githubProject?.branch || "main"}
