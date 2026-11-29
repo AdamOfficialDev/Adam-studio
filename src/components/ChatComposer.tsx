@@ -919,8 +919,8 @@ const handleEnhancePrompt = async () => {
       <div
         className={cn(
           'chat-composer-dock',
-          'rounded-2xl border border-border/90 bg-card/95 p-2 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.45)] transition-all focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/20 sm:p-3',
-          isDragging && 'border-primary ring-2 ring-primary/30'
+          'p-2 sm:px-3 sm:pb-2.5 sm:pt-2.5',
+          isDragging && '!border-primary ring-2 ring-primary/25'
         )}
       >
         {isDragging && (
@@ -1166,7 +1166,7 @@ const handleEnhancePrompt = async () => {
                     ? 'Perintahkan AI mengendalikan perangkat...'
                     : `Tanya ${model}...`
             }
-            className="chat-composer-textarea min-h-[38px] w-full resize-none overflow-hidden border-0 bg-transparent px-2 py-1.5 text-[14.5px] leading-relaxed shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 sm:min-h-[42px] sm:py-2 sm:text-[15px]"
+            className="chat-composer-textarea min-h-[40px] w-full resize-none overflow-hidden border-0 bg-transparent px-2 py-1.5 text-[14.5px] leading-relaxed shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 sm:min-h-[48px] sm:px-2.5 sm:py-2 sm:text-[15px]"
           />
         </StudioScroll>
 
@@ -1666,9 +1666,9 @@ const handleEnhancePrompt = async () => {
           </div>
         </div>
 
-        {/* Desktop Toolbar */}
-        <div className="mt-1.5 hidden items-end justify-between gap-2 border-t border-border/40 pt-2 sm:flex">
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
+        {/* Desktop Toolbar — Single-Row Ergonomic Studio Layout */}
+        <div className="chat-composer-toolbar hidden items-center justify-between gap-2 sm:flex">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <input
               ref={fileInputRef}
               type="file"
@@ -1680,7 +1680,7 @@ const handleEnhancePrompt = async () => {
 
             {onToggleBuilderMode && (
               <div
-                className="inline-flex h-8 items-center rounded-xl border border-border/75 bg-background/60 p-0.5"
+                className="inline-flex h-8 shrink-0 items-center rounded-xl border border-border/70 bg-muted/35 p-0.5"
                 role="group"
                 aria-label="Mode Workspace"
               >
@@ -1689,417 +1689,424 @@ const handleEnhancePrompt = async () => {
                   disabled={isStreaming}
                   onClick={() => onToggleBuilderMode('chat')}
                   className={cn(
-                    'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-colors',
+                    'inline-flex h-7 items-center gap-1 rounded-[9px] px-2 text-[11px] font-semibold transition-colors',
                     builderMode === 'chat'
                       ? 'bg-primary text-primary-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
                   )}
                   title="Chat Mode"
                 >
-                  <MessageSquare className="h-3 w-3" />
-                  <span className="hidden sm:inline">Chat</span>
+                  <MessageSquare className="h-3 w-3 shrink-0" />
+                  <span className="composer-cq-mode-label">Chat</span>
                 </button>
                 <button
                   type="button"
                   disabled={isStreaming}
                   onClick={() => onToggleBuilderMode('emergent')}
                   className={cn(
-                    'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-colors',
+                    'inline-flex h-7 items-center gap-1 rounded-[9px] px-2 text-[11px] font-semibold transition-colors',
                     builderMode === 'emergent'
                       ? 'bg-primary text-primary-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
                   )}
                   title="Emergent Autonomous App Builder"
                 >
-                  <Rocket className="h-3 w-3" />
-                  <span className="hidden sm:inline">Emergent</span>
+                  <Rocket className="h-3 w-3 shrink-0" />
+                  <span className="composer-cq-mode-label">Emergent</span>
                 </button>
                 <button
                   type="button"
                   disabled={isStreaming}
                   onClick={() => onToggleBuilderMode('device')}
                   className={cn(
-                    'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-colors',
+                    'inline-flex h-7 items-center gap-1 rounded-[9px] px-2 text-[11px] font-semibold transition-colors',
                     builderMode === 'device'
                       ? 'bg-primary text-primary-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
                   )}
                   title="Device Control Operator (Desktop / HP)"
                 >
-                  <MonitorSmartphone className="h-3 w-3" />
-                  <span className="hidden sm:inline">Device</span>
+                  <MonitorSmartphone className="h-3 w-3 shrink-0" />
+                  <span className="composer-cq-mode-label">Device</span>
                 </button>
               </div>
             )}
 
             {(builderMode === 'device' || connectedDeviceName) && onOpenDevicePanel && (
-              <Button
+              <button
                 type="button"
-                variant="secondary"
-                size="sm"
                 onClick={onOpenDevicePanel}
-                className="h-8 gap-1.5 rounded-xl border border-primary/35 bg-primary/10 px-2.5 text-[11px] font-semibold text-primary hover:bg-primary/20"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-primary/35 bg-primary/10 px-2 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/20"
                 title="Buka Device Control Center"
               >
-                <MonitorSmartphone className="h-3.5 w-3.5" />
-                <span className="max-w-[90px] truncate">
+                <MonitorSmartphone className="h-3.5 w-3.5 shrink-0" />
+                <span className="composer-cq-label max-w-[74px] truncate">
                   {connectedDeviceName || 'Control'}
                 </span>
-              </Button>
+              </button>
             )}
 
             {workspaceFileCount > 0 && onOpenWorkspace && (
-              <Button
+              <button
                 type="button"
-                variant="secondary"
-                size="sm"
                 onClick={onOpenWorkspace}
-                className="h-8 gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 font-mono text-[11px] font-semibold text-emerald-400 hover:bg-emerald-500/20"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2 font-mono text-[11px] font-semibold text-emerald-400 transition-colors hover:bg-emerald-500/20"
                 title="Buka Emergent Multi-File IDE & Preview"
               >
-                <FileCode2 className="h-3.5 w-3.5" />
-                <span>IDE ({workspaceFileCount})</span>
-              </Button>
+                <FileCode2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="composer-cq-label">IDE</span>
+                <span>({workspaceFileCount})</span>
+              </button>
             )}
 
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isStreaming}
-              className="h-8 w-8 rounded-xl text-muted-foreground hover:text-foreground sm:w-auto sm:px-2.5"
-              title="Upload Gambar, Video, Audio, PDF, atau Kode"
+            <div
+              className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-xl border border-border/60 bg-background/45 p-0.5"
+              role="toolbar"
+              aria-label="Alat Composer"
             >
-              <Paperclip className="h-4 w-4" />
-              <span className="hidden text-xs sm:inline">File</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant={thinkingOn ? 'secondary' : 'ghost'}
-              size="sm"
-              disabled={isStreaming || !thinkingCaps.supported}
-              onClick={() => {
-                const next = !thinkingOn;
-                const nextLevel = next
-                  ? effectiveThinkingLevel === 'off'
-                    ? thinkingCaps.defaultLevel
-                    : effectiveThinkingLevel
-                  : thinkingCaps.canDisable
-                    ? 'off'
-                    : effectiveThinkingLevel;
-                onUpdateSettings({
-                  ...settings,
-                  includeThoughts: next,
-                  thinkingLevel: nextLevel,
-                });
-                toast.success(
-                  next
-                    ? `Thinking: ${THINKING_LEVEL_META[nextLevel].label}`
-                    : 'Thinking Process: Nonaktif'
-                );
-              }}
-              className={cn(
-                'h-8 gap-1 rounded-xl px-2 text-xs',
-                thinkingOn
-                  ? 'border border-primary/35 bg-primary/10 text-primary hover:bg-primary/20'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-              title={thinkingCaps.note}
-            >
-              <Brain className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {thinkingOn ? THINKING_LEVEL_META[effectiveThinkingLevel].label : 'Think'}
-              </span>
-            </Button>
-
-            <Button
-              type="button"
-              variant={settings.enableGoogleSearch ? 'secondary' : 'ghost'}
-              size="sm"
-              disabled={isStreaming}
-              onClick={() => {
-                const next = !settings.enableGoogleSearch;
-                onUpdateSettings({ ...settings, enableGoogleSearch: next });
-                toast.success(
-                  next ? 'Google Search Grounding: Aktif' : 'Google Search Grounding: Nonaktif'
-                );
-              }}
-              className={cn(
-                'h-8 gap-1 rounded-xl px-2 text-xs',
-                settings.enableGoogleSearch
-                  ? 'border border-sky-500/35 bg-sky-500/10 text-sky-400 hover:bg-sky-500/20'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-              title="Google Search Grounding (riset web real-time & sitasi)"
-            >
-              <Globe className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Search</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant={settings.enableUrlContext ? 'secondary' : 'ghost'}
-              size="sm"
-              disabled={isStreaming}
-              onClick={() => {
-                const next = !settings.enableUrlContext;
-                onUpdateSettings({ ...settings, enableUrlContext: next });
-                toast.success(next ? 'URL Context: Aktif' : 'URL Context: Nonaktif');
-              }}
-              className={cn(
-                'h-8 gap-1 rounded-xl px-2 text-xs',
-                settings.enableUrlContext
-                  ? 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-              title="URL Context (baca isi tautan/dokumentasi yang ditempel di prompt)"
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">URL</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => {
-                setInput('/');
-                textareaRef.current?.focus();
-              }}
-              disabled={isStreaming}
-              className="h-8 w-8 rounded-xl text-muted-foreground hover:text-foreground"
-              title="Slash Templates (/)"
-            >
-              <Slash className="h-3.5 w-3.5" />
-            </Button>
-
-            {input.trim().length > 4 && !isStreaming && (
-              <Button
+              <button
                 type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleEnhancePrompt}
-                className="h-8 gap-1 rounded-xl px-2 text-xs text-primary hover:bg-primary/10"
-                title="Perkaya struktur prompt"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isStreaming}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[9px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-45"
+                title="Upload Gambar, Video, Audio, PDF, atau Kode"
+                aria-label="Lampirkan file"
               >
-                <Wand2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Enhance</span>
-              </Button>
-            )}
+                <Paperclip className="h-3.5 w-3.5" />
+              </button>
 
-            {micAvailable && (
-              <Button
+              <button
                 type="button"
-                variant={isRecording ? 'destructive' : 'ghost'}
-                size="icon"
-                onClick={handleToggleMic}
-                disabled={isStreaming || isTranscribing}
-                className="h-8 w-8 rounded-xl"
-                title={
-                  isRecording
-                    ? 'Selesai & Transkrip'
-                    : useAiStt
-                      ? 'AI Voice Input (WAV 16kHz + Gemini AI)'
-                      : 'Browser Voice Input'
-                }
-              >
-                {isTranscribing ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                ) : (
-                  <Mic
-                    className={cn(
-                      'h-4 w-4',
-                      isRecording ? 'animate-pulse text-white' : 'text-muted-foreground'
-                    )}
-                  />
+                disabled={isStreaming || !thinkingCaps.supported}
+                onClick={() => {
+                  const next = !thinkingOn;
+                  const nextLevel = next
+                    ? effectiveThinkingLevel === 'off'
+                      ? thinkingCaps.defaultLevel
+                      : effectiveThinkingLevel
+                    : thinkingCaps.canDisable
+                      ? 'off'
+                      : effectiveThinkingLevel;
+                  onUpdateSettings({
+                    ...settings,
+                    includeThoughts: next,
+                    thinkingLevel: nextLevel,
+                  });
+                  toast.success(
+                    next
+                      ? `Thinking: ${THINKING_LEVEL_META[nextLevel].label}`
+                      : 'Thinking Process: Nonaktif'
+                  );
+                }}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-[9px] px-1.5 text-[11px] font-medium transition-colors disabled:opacity-45',
+                  thinkingOn
+                    ? 'bg-primary/15 text-primary hover:bg-primary/20'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
                 )}
-              </Button>
-            )}
-
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 gap-1.5 rounded-xl px-2 text-xs text-muted-foreground hover:text-foreground"
-                  title="Quick Tuning"
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span className="hidden max-w-[95px] truncate sm:inline">
-                    {activePersona?.name || 'Tuning'}
+                title={thinkingCaps.note}
+                aria-pressed={thinkingOn}
+                aria-label="Toggle Thinking Process"
+              >
+                <Brain className="h-3.5 w-3.5 shrink-0" />
+                {thinkingOn && (
+                  <span className="composer-cq-label">
+                    {THINKING_LEVEL_META[effectiveThinkingLevel].label}
                   </span>
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="start" className="w-[calc(100vw-2rem)] max-w-xs space-y-4">
-                <div className="space-y-1.5">
-                  <div className="text-xs font-semibold">Quick Persona</div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {PERSONA_PRESETS.map((p) => (
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => {
+                  const next = !settings.enableGoogleSearch;
+                  onUpdateSettings({ ...settings, enableGoogleSearch: next });
+                  toast.success(
+                    next ? 'Google Search Grounding: Aktif' : 'Google Search Grounding: Nonaktif'
+                  );
+                }}
+                className={cn(
+                  'relative inline-flex h-7 w-7 items-center justify-center rounded-[9px] transition-colors disabled:opacity-45',
+                  settings.enableGoogleSearch
+                    ? 'bg-sky-500/15 text-sky-400 hover:bg-sky-500/25'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                )}
+                title="Google Search Grounding (riset web real-time & sitasi)"
+                aria-pressed={settings.enableGoogleSearch}
+                aria-label="Toggle Google Search Grounding"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                {settings.enableGoogleSearch && (
+                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-sky-400" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => {
+                  const next = !settings.enableUrlContext;
+                  onUpdateSettings({ ...settings, enableUrlContext: next });
+                  toast.success(next ? 'URL Context: Aktif' : 'URL Context: Nonaktif');
+                }}
+                className={cn(
+                  'relative inline-flex h-7 w-7 items-center justify-center rounded-[9px] transition-colors disabled:opacity-45',
+                  settings.enableUrlContext
+                    ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                )}
+                title="URL Context (baca isi tautan/dokumentasi yang ditempel di prompt)"
+                aria-pressed={settings.enableUrlContext}
+                aria-label="Toggle URL Context"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                {settings.enableUrlContext && (
+                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setInput('/');
+                  textareaRef.current?.focus();
+                }}
+                disabled={isStreaming}
+                className="composer-cq-hide-xs inline-flex h-7 w-7 items-center justify-center rounded-[9px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-45"
+                title="Slash Templates (/)"
+                aria-label="Slash Templates"
+              >
+                <Slash className="h-3.5 w-3.5" />
+              </button>
+
+              {input.trim().length > 4 && !isStreaming && (
+                <button
+                  type="button"
+                  onClick={handleEnhancePrompt}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-[9px] text-primary transition-colors hover:bg-primary/15"
+                  title="Perkaya struktur prompt"
+                  aria-label="Enhance prompt"
+                >
+                  <Wand2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              {micAvailable && (
+                <button
+                  type="button"
+                  onClick={handleToggleMic}
+                  disabled={isStreaming || isTranscribing}
+                  className={cn(
+                    'inline-flex h-7 w-7 items-center justify-center rounded-[9px] transition-colors disabled:opacity-45',
+                    isRecording
+                      ? 'bg-destructive text-destructive-foreground'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  )}
+                  title={
+                    isRecording
+                      ? 'Selesai & Transkrip'
+                      : useAiStt
+                        ? 'AI Voice Input (WAV 16kHz + Gemini AI)'
+                        : 'Browser Voice Input'
+                  }
+                  aria-label="Voice input"
+                >
+                  {isTranscribing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                  ) : (
+                    <Mic
+                      className={cn(
+                        'h-3.5 w-3.5',
+                        isRecording && 'animate-pulse text-white'
+                      )}
+                    />
+                  )}
+                </button>
+              )}
+
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className={cn(
+                      'relative inline-flex h-7 w-7 items-center justify-center rounded-[9px] transition-colors',
+                      activePersona && activePersona.id !== 'default'
+                        ? 'text-primary hover:bg-primary/15'
+                        : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                    )}
+                    title={`Quick Tuning & Persona (${activePersona?.name || 'Default'})`}
+                    aria-label="Quick Tuning & Persona"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    {activePersona && activePersona.id !== 'default' && (
+                      <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" />
+                    )}
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="chat-composer-popover w-[calc(100vw-2rem)] max-w-xs space-y-4">
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-semibold">Quick Persona</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {PERSONA_PRESETS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            const recLevel = resolveValidThinkingLevel(
+                              model,
+                              p.recommendedThinkingLevel
+                            );
+                            onUpdateSettings({
+                              ...settings,
+                              activePersonaId: p.id,
+                              systemInstruction: p.systemInstruction,
+                              thinkingLevel: recLevel,
+                              includeThoughts: recLevel !== 'off',
+                            });
+                          }}
+                          className={cn(
+                            'rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors',
+                            settings.activePersonaId === p.id
+                              ? 'border-primary bg-primary/10 font-medium text-primary'
+                              : 'hover:bg-accent'
+                          )}
+                        >
+                          {p.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Mic className="h-3.5 w-3.5 text-primary" />
+                        Mode Speech-to-Text
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
                       <button
-                        key={p.id}
                         type="button"
-                        onClick={() => {
-                          const recLevel = resolveValidThinkingLevel(
-                            model,
-                            p.recommendedThinkingLevel
-                          );
-                          onUpdateSettings({
-                            ...settings,
-                            activePersonaId: p.id,
-                            systemInstruction: p.systemInstruction,
-                            thinkingLevel: recLevel,
-                            includeThoughts: recLevel !== 'off',
-                          });
-                        }}
+                        onClick={() => onUpdateSettings({ ...settings, sttMode: 'ai' })}
                         className={cn(
-                          'rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors',
-                          settings.activePersonaId === p.id
-                            ? 'border-primary bg-primary/10 font-medium text-primary'
+                          'rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-colors',
+                          settings.sttMode === 'ai'
+                            ? 'border-primary bg-primary/10 font-semibold text-primary'
                             : 'hover:bg-accent'
                         )}
                       >
-                        {p.name}
+                        Gemini AI (Akurat)
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings({ ...settings, sttMode: 'browser' })}
+                        className={cn(
+                          'rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-colors',
+                          settings.sttMode === 'browser'
+                            ? 'border-primary bg-primary/10 font-semibold text-primary'
+                            : 'hover:bg-accent'
+                        )}
+                      >
+                        Browser Live
+                      </button>
+                    </div>
                   </div>
-                </div>
 
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <Mic className="h-3.5 w-3.5 text-primary" />
-                      Mode Speech-to-Text
-                    </span>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Brain className="h-3.5 w-3.5 text-primary" />
+                        Thinking Level
+                      </span>
+                      <Switch
+                        checked={thinkingOn}
+                        disabled={!thinkingCaps.supported}
+                        onCheckedChange={(checked) =>
+                          onUpdateSettings({
+                            ...settings,
+                            includeThoughts: checked,
+                            thinkingLevel: checked
+                              ? effectiveThinkingLevel === 'off'
+                                ? thinkingCaps.defaultLevel
+                                : effectiveThinkingLevel
+                              : thinkingCaps.canDisable
+                                ? 'off'
+                                : effectiveThinkingLevel,
+                          })
+                        }
+                      />
+                    </div>
+                    {thinkingCaps.supported ? (
+                      <>
+                        <div
+                          className="grid gap-1"
+                          style={{
+                            gridTemplateColumns: `repeat(${thinkingCaps.supportedLevels.length}, minmax(0, 1fr))`,
+                          }}
+                        >
+                          {thinkingCaps.supportedLevels.map((lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({
+                                  ...settings,
+                                  includeThoughts: lvl !== 'off',
+                                  thinkingLevel: lvl,
+                                })
+                              }
+                              className={cn(
+                                'rounded-md border py-1 font-mono text-[10px] transition-colors',
+                                effectiveThinkingLevel === lvl
+                                  ? 'border-primary bg-primary/15 font-semibold text-primary'
+                                  : 'hover:bg-accent'
+                              )}
+                            >
+                              {THINKING_LEVEL_META[lvl].label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="text-[10px] leading-snug text-muted-foreground">
+                          {thinkingCaps.note}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-[10px] text-muted-foreground">{thinkingCaps.note}</p>
+                    )}
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSettings({ ...settings, sttMode: 'ai' })}
-                      className={cn(
-                        'rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-colors',
-                        settings.sttMode === 'ai'
-                          ? 'border-primary bg-primary/10 font-semibold text-primary'
-                          : 'hover:bg-accent'
-                      )}
-                    >
-                      Gemini AI (Akurat)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSettings({ ...settings, sttMode: 'browser' })}
-                      className={cn(
-                        'rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition-colors',
-                        settings.sttMode === 'browser'
-                          ? 'border-primary bg-primary/10 font-semibold text-primary'
-                          : 'hover:bg-accent'
-                      )}
-                    >
-                      Browser Live
-                    </button>
-                  </div>
-                </div>
 
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <Brain className="h-3.5 w-3.5 text-primary" />
-                      Thinking Level
-                    </span>
+                  <div className="flex items-center justify-between rounded-lg border bg-muted/40 px-3 py-2">
+                    <span className="text-xs font-medium">Demo SSE Mode</span>
                     <Switch
-                      checked={thinkingOn}
-                      disabled={!thinkingCaps.supported}
+                      checked={settings.demoMode}
                       onCheckedChange={(checked) =>
-                        onUpdateSettings({
-                          ...settings,
-                          includeThoughts: checked,
-                          thinkingLevel: checked
-                            ? effectiveThinkingLevel === 'off'
-                              ? thinkingCaps.defaultLevel
-                              : effectiveThinkingLevel
-                            : thinkingCaps.canDisable
-                              ? 'off'
-                              : effectiveThinkingLevel,
-                        })
+                        onUpdateSettings({ ...settings, demoMode: checked })
                       }
                     />
                   </div>
-                  {thinkingCaps.supported ? (
-                    <>
-                      <div
-                        className="grid gap-1"
-                        style={{
-                          gridTemplateColumns: `repeat(${thinkingCaps.supportedLevels.length}, minmax(0, 1fr))`,
-                        }}
-                      >
-                        {thinkingCaps.supportedLevels.map((lvl) => (
-                          <button
-                            key={lvl}
-                            type="button"
-                            onClick={() =>
-                              onUpdateSettings({
-                                ...settings,
-                                includeThoughts: lvl !== 'off',
-                                thinkingLevel: lvl,
-                              })
-                            }
-                            className={cn(
-                              'rounded-md border py-1 font-mono text-[10px] transition-colors',
-                              effectiveThinkingLevel === lvl
-                                ? 'border-primary bg-primary/15 font-semibold text-primary'
-                                : 'hover:bg-accent'
-                            )}
-                          >
-                            {THINKING_LEVEL_META[lvl].label}
-                          </button>
-                        ))}
-                      </div>
-                      <p className="text-[10px] leading-snug text-muted-foreground">
-                        {thinkingCaps.note}
-                      </p>
-                    </>
-                  ) : (
-                    <p className="text-[10px] text-muted-foreground">{thinkingCaps.note}</p>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between rounded-lg border bg-muted/40 px-3 py-2">
-                  <span className="text-xs font-medium">Demo SSE Mode</span>
-                  <Switch
-                    checked={settings.demoMode}
-                    onCheckedChange={(checked) =>
-                      onUpdateSettings({ ...settings, demoMode: checked })
-                    }
-                  />
-                </div>
-              </PopoverContent>
-            </Popover>
+                </PopoverContent>
+              </Popover>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {totalDraftTokens > 0 && (
-              <span className="hidden font-mono text-[10px] text-muted-foreground lg:inline">
-                {totalDraftTokens.toLocaleString()} tok
-              </span>
-            )}
-
             {onOpenModelDialog && (
               <button
                 type="button"
                 disabled={isStreaming}
                 onClick={onOpenModelDialog}
-                className="inline-flex h-8 max-w-[190px] items-center gap-1.5 rounded-xl border border-border/75 bg-background/70 px-2.5 text-xs font-medium text-foreground/90 transition-colors hover:border-primary/45 hover:bg-accent/75 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                className="composer-cq-model-pill inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-xl border border-border/65 bg-background/55 px-2.5 text-xs font-medium text-foreground/90 transition-colors hover:border-primary/45 hover:bg-accent/75 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                 title={`Model aktif: ${modelInfo.name} (${modelInfo.id}) — klik untuk ganti model`}
                 aria-label={`Pilih model AI, saat ini ${modelInfo.name}`}
               >
                 <Sparkles className="h-3 w-3 shrink-0 text-primary" />
                 <span className="truncate">{modelInfo.name}</span>
                 {modelInfo.isNew && (
-                  <span className="hidden shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold leading-none text-emerald-400 md:inline">
-                    New
-                  </span>
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
+                    title="Model Baru"
+                  />
                 )}
                 <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
               </button>
@@ -2117,13 +2124,13 @@ const handleEnhancePrompt = async () => {
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.94 }}
                   transition={{ type: 'spring', stiffness: 450, damping: 28 }}
-                  className="group relative inline-flex h-9 items-center gap-2 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3.5 text-xs font-semibold text-rose-400 shadow-[0_0_20px_-5px_rgba(244,63,94,0.5)] transition-colors hover:border-rose-500/80 hover:bg-rose-500/25 hover:text-rose-700 dark:text-rose-300"
+                  className="chat-composer-stop group relative inline-flex h-8 items-center gap-1.5 rounded-xl border border-rose-500/45 bg-rose-500/15 px-3 text-xs font-semibold text-rose-400 transition-colors hover:border-rose-500/80 hover:bg-rose-500/25 hover:text-rose-700 dark:text-rose-300"
                   aria-label="Hentikan respon AI"
                 >
-                  <span className="relative flex h-4 w-4 items-center justify-center">
+                  <span className="relative flex h-3.5 w-3.5 items-center justify-center">
                     <span className="absolute inset-0 animate-ping rounded-full bg-rose-500/45" />
-                    <span className="relative flex h-3.5 w-3.5 items-center justify-center rounded-full border border-rose-400/70">
-                      <Square className="h-2 w-2 fill-current" />
+                    <span className="relative flex h-3 w-3 items-center justify-center rounded-full border border-rose-400/70">
+                      <Square className="h-1.5 w-1.5 fill-current" />
                     </span>
                   </span>
                   <span>Stop</span>
@@ -2137,11 +2144,6 @@ const handleEnhancePrompt = async () => {
                   initial={{ scale: 0.85, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
                   exit={{ scale: 0.85, opacity: 0 }}
-                  whileHover={
-                    (input.trim() || attachments.length > 0) && !isRecording && !isTranscribing
-                      ? { scale: 1.06 }
-                      : undefined
-                  }
                   whileTap={
                     (input.trim() || attachments.length > 0) && !isRecording && !isTranscribing
                       ? { scale: 0.92 }
@@ -2149,9 +2151,9 @@ const handleEnhancePrompt = async () => {
                   }
                   transition={{ type: 'spring', stiffness: 450, damping: 26 }}
                   className={cn(
-                    'group inline-flex h-9 w-9 items-center justify-center rounded-xl transition-all',
+                    'chat-composer-send group inline-flex h-8 w-8 items-center justify-center rounded-xl transition-all',
                     (input.trim() || attachments.length > 0) && !isRecording && !isTranscribing
-                      ? 'bg-primary text-primary-foreground shadow-[0_4px_18px_-3px_hsl(var(--primary)/0.65)] hover:brightness-110'
+                      ? 'bg-primary text-primary-foreground'
                       : 'cursor-not-allowed bg-muted/70 text-muted-foreground/45'
                   )}
                   aria-label="Kirim pesan"
@@ -2164,11 +2166,32 @@ const handleEnhancePrompt = async () => {
         </div>
       </div>
 
-      <div className="chat-composer-toolbar mt-1.5 hidden items-center justify-between px-1 text-[10px] text-muted-foreground sm:flex sm:text-[11px]">
-        <span className="truncate">
-          Enter kirim • Shift+Enter baris baru • / template
+      <div className="chat-composer-footer mt-1.5 hidden items-center justify-between px-2 text-[10.5px] sm:flex">
+        <span className="flex min-w-0 items-center gap-1.5 truncate">
+          <kbd className="chat-composer-kbd">Enter</kbd>
+          <span>kirim</span>
+          <span className="opacity-40">•</span>
+          <kbd className="chat-composer-kbd">Shift+Enter</kbd>
+          <span>baris baru</span>
+          <span className="opacity-40">•</span>
+          <kbd className="chat-composer-kbd">/</kbd>
+          <span>template</span>
+          {totalDraftTokens > 0 && (
+            <>
+              <span className="opacity-40">•</span>
+              <span className="font-mono text-[10px] font-medium text-primary/85">
+                {totalDraftTokens.toLocaleString()} tok
+              </span>
+            </>
+          )}
         </span>
-        <span>Ctrl+K Palette • Ctrl+\ Zen Mode</span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          <kbd className="chat-composer-kbd">Ctrl+K</kbd>
+          <span>Palette</span>
+          <span className="opacity-40">•</span>
+          <kbd className="chat-composer-kbd">Ctrl+\</kbd>
+          <span>Zen</span>
+        </span>
       </div>
       <SelectionQuotePopover onInsertQuote={handleInsertQuote} />
     </div>
