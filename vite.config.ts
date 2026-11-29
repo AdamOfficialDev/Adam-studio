@@ -87,7 +87,7 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
-  server: {
+  server: { allowedHosts: true, 
     port: 5173,
     proxy: {
       '/api': {
