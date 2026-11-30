@@ -13,18 +13,13 @@ import { Toaster, toast } from 'sonner';
 import { usePwaUpdate } from '@/hooks/usePwaUpdate';
 import {
   ArrowDown,
-  Code2,
-  Cpu,
   FileUp,
   FolderGit2,
   GitBranch,
-  Image as ImageIcon,
-  Sparkles,
   Unlink,
-  Workflow,
 } from 'lucide-react';
-import { BrandLogo } from '@/components/BrandLogo';
 import { ContextManagerDialog } from '@/components/ContextManagerDialog';
+import { WelcomeScreen } from '@/components/WelcomeScreen';
 import { GitHubConnectorDialog } from '@/components/GitHubConnectorDialog';
 import { ImportChatDialog } from '@/components/ImportChatDialog';
 import { InstallAppDialog } from '@/components/InstallAppDialog';
@@ -106,51 +101,6 @@ import type {
   VirtualWorkspace,
   VisualTarget,
 } from '@/types/chat';
-
-type WelcomeTab = 'All' | 'Coding' | 'UI/Design' | 'Agentic';
-
-const WELCOME_TABS: WelcomeTab[] = ['All', 'Coding', 'UI/Design', 'Agentic'];
-
-const STARTER_CARDS: Array<{
-  category: Exclude<WelcomeTab, 'All'>;
-  icon: typeof Code2;
-  title: string;
-  subtitle: string;
-  prompt: string;
-}> = [
-  {
-    category: 'UI/Design',
-    icon: Code2,
-    title: 'Interactive SaaS Dashboard',
-    subtitle: 'HTML + CSS + JS lengkap siap uji Visual Inspector & Diff',
-    prompt:
-      'Buatkan dashboard analytics AI modern interaktif lengkap dengan chart SVG dan dark glassmorphism dalam satu blok ```html mandiri agar bisa langsung dilihat di Artifact Live Preview.',
-  },
-  {
-    category: 'Agentic',
-    icon: Workflow,
-    title: 'Multi-Agent Code Reviewer',
-    subtitle: 'Diagram arsitektur Mermaid + desain guardrails produksi',
-    prompt:
-      'Rancang sistem multi-agent AI untuk automated PR review beserta diagram arsitektur ```mermaid dan strategi fallback.',
-  },
-  {
-    category: 'Coding',
-    icon: Sparkles,
-    title: 'High-Throughput SSE Server',
-    subtitle: 'Zero-leak Node.js stream + backpressure & AbortController',
-    prompt:
-      'Buatkan implementasi server SSE (Server-Sent Events) TypeScript yang tahan memory leak, mendukung backpressure, heartbeat, dan graceful client abort.',
-  },
-  {
-    category: 'UI/Design',
-    icon: ImageIcon,
-    title: 'Multimodal & Math Synthesis',
-    subtitle: 'Visual diagram + formula matematis KaTeX terstruktur',
-    prompt:
-      'Jelaskan mekanisme multimodal cross-attention untuk teks dan gambar, lengkap dengan persamaan matematis $$\\text{Attention}(Q,K,V)$$ dan diagram ```mermaid.',
-  },
-];
 
 const SKIN_ORDER: ThemeSkin[] = ['obsidian', 'claude', 'aurora', 'paper'];
 
@@ -252,7 +202,6 @@ export default function App() {
   const [artifactWidthPct, setArtifactWidthPct] = useState(46);
   const [isResizingPane, setIsResizingPane] = useState(false);
 
-  const [welcomeTab, setWelcomeTab] = useState<WelcomeTab>('All');
   const [externalDraft, setExternalDraft] = useState<string | null>(null);
   const [visualTarget, setVisualTarget] = useState<VisualTarget | null>(null);
   const isStreamingActive = useIsStreamingActive();
@@ -675,6 +624,7 @@ export default function App() {
     setDevicePanelOpen(false);
     setArtifactFullscreen(false);
     setVisualTarget(null);
+    setShowScrollBottom(false);
   }, [handleStopStream, isStreamingActive]);
 
   const handleCycleSkin = useCallback(() => {
@@ -2001,10 +1951,39 @@ export default function App() {
     return null;
   }, [messageList]);
 
-  const filteredStarterCards = useMemo(() => {
-    if (welcomeTab === 'All') return STARTER_CARDS;
-    return STARTER_CARDS.filter((c) => c.category === welcomeTab);
-  }, [welcomeTab]);
+  const handleSelectBuilderMode = useCallback(
+    (nextMode: BuilderMode) => {
+      if (!activeConversation) {
+        setDraftBuilderMode(nextMode);
+      } else {
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === activeConversation.id
+              ? { ...c, builderMode: nextMode, updatedAt: Date.now() }
+              : c
+          )
+        );
+      }
+      if (nextMode === 'device') {
+        setActiveArtifact(null);
+        setWorkspaceOpen(false);
+        setDevicePanelOpen(true);
+      } else if (
+        nextMode === 'emergent' &&
+        Object.keys(activeConversation?.workspace?.files || {}).length > 0
+      ) {
+        setDevicePanelOpen(false);
+      }
+      toast.success(
+        nextMode === 'emergent'
+          ? 'Emergent Autonomous Builder AKTIF (Plan → Build → Verify)'
+          : nextMode === 'device'
+            ? 'Device Control Operator AKTIF (Desktop & Android)'
+            : 'Kembali ke Chat Mode'
+      );
+    },
+    [activeConversation]
+  );
 
   const handleSubmitClarification = useCallback(
     (messageId: string, replyText: string, summaryText: string) => {
@@ -2167,141 +2146,32 @@ export default function App() {
                 autoHide="scroll"
               >
                 {!activeConversation || messageList.length === 0 ? (
-                  <div className="relative mx-auto flex min-h-[calc(100dvh-13rem)] w-full max-w-3xl flex-col items-center justify-center px-4 py-8 text-center">
-                    <div className="pointer-events-none absolute inset-0 -z-10 bg-dot-matrix opacity-35 [mask-image:radial-gradient(ellipse_at_center,black_30%,transparent_75%)]" />
-                    <div className="pointer-events-none absolute top-10 -z-10 h-56 w-56 rounded-full bg-primary/10 blur-3xl" />
-
-                    <motion.div
-                      initial={{ scale: 0.92, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      transition={{ duration: 0.24 }}
-                      className="mb-4"
-                    >
-                      <BrandLogo size="lg" className="shadow-xl" />
-                    </motion.div>
-
-                    <div className="mb-2 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border bg-card/90 px-3.5 py-1 text-xs text-muted-foreground shadow-sm">
-                      <Cpu className="h-3.5 w-3.5 text-primary" />
-                      <span className="font-mono font-semibold text-foreground">
-                        {currentModelId}
-                      </span>
-                      {activeKeyPoolCount > 0 && (
-                        <>
-                          <span>•</span>
-                          <span className="text-emerald-400">
-                            {activeKeyPoolCount} API Key{activeKeyPoolCount > 1 ? 's Pool' : ''}
-                          </span>
-                        </>
-                      )}
-                      {isStandalone && (
-                        <>
-                          <span>•</span>
-                          <span className="text-primary">App Mode</span>
-                        </>
-                      )}
-                    </div>
-
-                    <h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-4xl">
-                      Adam Studio Workspace
-                    </h1>
-                    <p className="mt-2.5 max-w-lg text-sm leading-relaxed text-muted-foreground">
-                      Platform AI dengan Live Thinking, Auto-Rotate Key Pool, Visual Inspector,
-                      Per-File Token Counter, & Impor Konteks AI Studio.
-                    </p>
-
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => setGithubDialogOpen(true)}
-                        className="h-8 gap-1.5 rounded-full text-xs shadow-sm"
-                      >
-                        <FolderGit2 className="h-3.5 w-3.5" />
-                        Hubungkan Repo GitHub
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setImportDialogOpen(true)}
-                        className="h-8 gap-1.5 rounded-full border-primary/35 bg-primary/5 text-xs text-primary hover:bg-primary/10"
-                      >
-                        <FileUp className="h-3.5 w-3.5" />
-                        Lanjutkan Chat dari Google AI Studio (.json / .md)
-                      </Button>
-                    </div>
-
-                    {activeKeyPoolCount === 0 && !settings.demoMode && (
-                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-400">
-                        <span>API Key belum aktif.</span>
-                        <button
-                          type="button"
-                          onClick={() => setSettingsDialogOpen(true)}
-                          className="font-semibold underline underline-offset-4 hover:text-amber-300"
-                        >
-                          Isi API Key Pool atau aktifkan Demo SSE
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Welcome Tabs dengan fix kontras isolate + z-0/z-10 */}
-                    <div className="mt-6 inline-flex flex-wrap items-center justify-center gap-1 rounded-full border bg-card/80 p-1">
-                      {WELCOME_TABS.map((tab) => {
-                        const active = welcomeTab === tab;
-                        return (
-                          <button
-                            key={tab}
-                            type="button"
-                            onClick={() => setWelcomeTab(tab)}
-                            className={cn(
-                              'relative isolate rounded-full px-3 py-1 text-xs font-semibold transition-colors sm:px-3.5',
-                              active
-                                ? 'text-primary-foreground'
-                                : 'text-muted-foreground hover:text-foreground'
-                            )}
-                          >
-                            {active && (
-                              <motion.span
-                                layoutId="welcome-tab-pill"
-                                transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-                                className="absolute inset-0 z-0 rounded-full bg-primary shadow-sm"
-                              />
-                            )}
-                            <span className="relative z-10">{tab}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="mt-5 grid w-full grid-cols-1 gap-3 text-left sm:grid-cols-2">
-                      {filteredStarterCards.map((item) => {
-                        const Icon = item.icon;
-                        return (
-                          <button
-                            key={item.title}
-                            type="button"
-                            onClick={() => handleSend(item.prompt, [])}
-                            className="group rounded-2xl border bg-card/80 p-4 transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:bg-accent/40 hover:shadow-lg"
-                          >
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/15 text-primary">
-                                  <Icon className="h-3.5 w-3.5" />
-                                </div>
-                                <span>{item.title}</span>
-                              </div>
-                              <Badge variant="outline" className="text-[10px] font-normal">
-                                {item.category}
-                              </Badge>
-                            </div>
-                            <p className="mt-2.5 text-xs leading-relaxed text-muted-foreground">
-                              {item.subtitle}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <WelcomeScreen
+                    currentModelInfo={currentModelInfo}
+                    thinkingEnabled={thinkingEnabled}
+                    effectiveThinkingLevel={effectiveThinkingLevel}
+                    activeKeyPoolCount={activeKeyPoolCount}
+                    keyPoolSummary={keyPoolSummary}
+                    demoMode={Boolean(settings.demoMode)}
+                    isStandalone={isStandalone}
+                    builderMode={
+                      activeConversation
+                        ? activeConversation.builderMode || 'chat'
+                        : draftBuilderMode
+                    }
+                    onSelectBuilderMode={handleSelectBuilderMode}
+                    onSendPrompt={(prompt: string) => handleSend(prompt, [])}
+                    onPrefillPrompt={(prompt: string) => setExternalDraft(prompt)}
+                    onOpenModelSelector={() => setModelDialogOpen(true)}
+                    onOpenSettings={() => setSettingsDialogOpen(true)}
+                    onOpenGithub={() => setGithubDialogOpen(true)}
+                    onOpenImport={() => setImportDialogOpen(true)}
+                    onOpenDevicePanel={() => {
+                      setActiveArtifact(null);
+                      setWorkspaceOpen(false);
+                      setDevicePanelOpen(true);
+                    }}
+                  />
                 ) : (
                   <div className="mx-auto w-full min-w-0 max-w-3xl px-3 pt-5 sm:px-5 sm:pt-6">
                     {activeConversation.githubProject && (
@@ -2437,38 +2307,14 @@ export default function App() {
               </StudioScroll>
 
               <StreamAutoScroller viewport={scrollViewport} autoScrollRef={autoScrollEnabledRef} />
-              {showScrollBottom && <ScrollBottomPill onScrollBottom={handleJumpBottom} />}
+              {showScrollBottom && activeConversation && messageList.length > 0 && (
+                <ScrollBottomPill onScrollBottom={handleJumpBottom} />
+              )}
             </div>
 
             <ChatComposer
             builderMode={activeConversation ? activeConversation.builderMode || 'chat' : draftBuilderMode}
-            onToggleBuilderMode={(nextMode) => {
-              if (!activeConversation) {
-                setDraftBuilderMode(nextMode);
-              } else {
-                setConversations((prev) =>
-                  prev.map((c) =>
-                    c.id === activeConversation.id
-                      ? { ...c, builderMode: nextMode, updatedAt: Date.now() }
-                      : c
-                  )
-                );
-              }
-              if (nextMode === 'device') {
-                setActiveArtifact(null);
-                setWorkspaceOpen(false);
-                setDevicePanelOpen(true);
-              } else if (nextMode === 'emergent' && Object.keys(activeConversation?.workspace?.files || {}).length > 0) {
-                setDevicePanelOpen(false);
-              }
-              toast.success(
-                nextMode === 'emergent'
-                  ? 'Emergent Autonomous Builder AKTIF (Plan → Build → Verify)'
-                  : nextMode === 'device'
-                    ? 'Device Control Operator AKTIF (Desktop & Android)'
-                    : 'Kembali ke Chat Mode'
-              );
-            }}
+            onToggleBuilderMode={handleSelectBuilderMode}
             workspaceFileCount={
               Object.keys(activeConversation?.workspace?.files || {}).length
             }
