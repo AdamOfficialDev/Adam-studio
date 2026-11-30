@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronRight,
   Command,
   Cpu,
   Eye,
@@ -22,7 +23,6 @@ import {
   Pencil,
   Pin,
   PinOff,
-  Radio,
   RefreshCw,
   Settings,
   Sparkles,
@@ -33,14 +33,6 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -267,8 +259,14 @@ export const StudioHeader = memo(function StudioHeader({
 }: StudioHeaderProps) {
   const [sessionPopoverOpen, setSessionPopoverOpen] = useState(false);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [studioMenuOpen, setStudioMenuOpen] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
+
+  const runMenuAction = (action: () => void) => {
+    setStudioMenuOpen(false);
+    action();
+  };
 
   useEffect(() => {
     setEditingTitle(false);
@@ -845,16 +843,17 @@ export const StudioHeader = memo(function StudioHeader({
             <TooltipContent side="bottom">Zen Focus Mode (Ctrl+\)</TooltipContent>
           </Tooltip>
 
-          {/* Rich Categorized Studio Menu (Universal Fallback) */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+          {/* Rich Categorized Studio Command Hub (Compact & Scrollable) */}
+          <Popover open={studioMenuOpen} onOpenChange={setStudioMenuOpen}>
+            <PopoverTrigger asChild>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 className={cn(
-                  'studio-header-pill relative h-8 w-8 shrink-0 rounded-full border border-border/60',
-                  needRefresh && 'border-emerald-500/50 text-emerald-400'
+                  'studio-header-pill relative h-8 w-8 shrink-0 rounded-full border border-border/60 transition-colors',
+                  studioMenuOpen && 'border-primary/50 bg-primary/10 text-primary',
+                  needRefresh && !studioMenuOpen && 'border-emerald-500/50 text-emerald-400'
                 )}
                 aria-label="Menu studio"
               >
@@ -863,148 +862,402 @@ export const StudioHeader = memo(function StudioHeader({
                   <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 )}
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64 p-1.5">
-              {/* Mini Studio Status Card inside Dropdown */}
-              <div className="mb-1.5 rounded-xl border border-border/60 bg-muted/40 px-2.5 py-2">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="truncate font-semibold text-foreground">
-                    {currentModelInfo.name}
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground">
-                    <span className={cn('h-1.5 w-1.5 rounded-full', SKIN_SWATCH[skin])} />
-                    {SKIN_LABELS[skin]}
-                  </span>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              sideOffset={8}
+              collisionPadding={10}
+              className="studio-menu-surface z-[90] w-[min(92vw,340px)] overflow-hidden rounded-2xl border border-border/75 p-0"
+            >
+              {/* Pinned Hero Status Card */}
+              <div className="studio-menu-hero px-3.5 pb-3 pt-3">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary ring-1 ring-primary/25">
+                        <Sparkles className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-foreground">
+                          {currentModelInfo.name}
+                        </p>
+                        <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                          <span className="font-mono">{sseLabel}</span>
+                          {thinkingEnabled && (
+                            <>
+                              <span>•</span>
+                              <span className="font-medium text-primary">
+                                Think: {THINKING_LEVEL_META[effectiveThinkingLevel]?.label}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onCycleSkin}
+                    className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-background/70 px-2 text-[10px] font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-accent"
+                    title="Ganti tema visual"
+                  >
+                    <span className={cn('h-2 w-2 rounded-full', SKIN_SWATCH[skin])} />
+                    <span>{SKIN_LABELS[skin]}</span>
+                  </button>
                 </div>
-                <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground">
-                  <span>{sseLabel}</span>
-                  {thinkingEnabled && (
-                    <span className="text-primary">
-                      Thinking: {THINKING_LEVEL_META[effectiveThinkingLevel]?.label}
+
+                {activeConversation && (
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-background/80 ring-1 ring-border/40">
+                      <div
+                        className={cn(
+                          'h-full rounded-full transition-all duration-300',
+                          isContextOverFreeTier
+                            ? 'bg-amber-400'
+                            : activeConversation.compactedContext
+                              ? 'bg-emerald-400'
+                              : 'bg-primary'
+                        )}
+                        style={{ width: `${Math.max(4, contextUsagePct)}%` }}
+                      />
+                    </div>
+                    <span
+                      className={cn(
+                        'shrink-0 font-mono text-[10px] font-medium tabular-nums',
+                        isContextOverFreeTier ? 'text-amber-400' : 'text-muted-foreground'
+                      )}
+                    >
+                      {(contextTokenEstimate / 1000).toFixed(1)}k ({contextUsagePct}%)
                     </span>
-                  )}
+                  </div>
+                )}
+              </div>
+
+              {/* Scrollable Body (bounded height, smooth scroll) */}
+              <div className="studio-menu-scroll max-h-[min(52dvh,292px)] overflow-y-auto px-3 py-2.5">
+                <div className="space-y-3">
+                  {/* Section 1: Workspace & Tools Bento Grid */}
+                  <div>
+                    <p className="mb-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Workspace & Tools
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => runMenuAction(onToggleDevicePanel)}
+                        className={cn(
+                          'studio-menu-tile group flex items-center gap-2 rounded-xl border border-border/60 p-2 text-left transition-all',
+                          devicePanelOpen && 'border-primary/50 ring-1 ring-primary/30'
+                        )}
+                      >
+                        <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                          <MonitorSmartphone className="h-3.5 w-3.5" />
+                          {hasActiveDeviceFrame && (
+                            <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-card" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[11.5px] font-semibold text-foreground">
+                            Device
+                          </p>
+                          <p className="truncate text-[10px] text-muted-foreground">
+                            {hasActiveDeviceFrame ? 'Live Frame' : 'Desktop & HP'}
+                          </p>
+                        </div>
+                      </button>
+
+                      {workspaceFileCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => runMenuAction(onToggleWorkspace)}
+                          className={cn(
+                            'studio-menu-tile group flex items-center gap-2 rounded-xl border border-border/60 p-2 text-left transition-all',
+                            workspaceOpen && 'border-emerald-500/50 ring-1 ring-emerald-500/30'
+                          )}
+                        >
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+                            <FileCode2 className="h-3.5 w-3.5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[11.5px] font-semibold text-foreground">
+                              Emergent IDE
+                            </p>
+                            <p className="truncate font-mono text-[10px] text-emerald-400/90">
+                              {isVmBacked && vmTotalFiles
+                                ? `${vmTotalFiles} VM files`
+                                : `${workspaceFileCount} files`}
+                            </p>
+                          </div>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => runMenuAction(onOpenGithubDialog)}
+                        className={cn(
+                          'studio-menu-tile group flex items-center gap-2 rounded-xl border border-border/60 p-2 text-left transition-all',
+                          githubProject && 'border-primary/40'
+                        )}
+                      >
+                        <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                          <FolderGit2 className="h-3.5 w-3.5" />
+                          {githubProject && (
+                            <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary ring-2 ring-card" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[11.5px] font-semibold text-foreground">
+                            GitHub
+                          </p>
+                          <p className="truncate text-[10px] text-muted-foreground">
+                            {githubProject ? githubProject.repo : 'Hubungkan Repo'}
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => runMenuAction(onOpenImportDialog)}
+                        className="studio-menu-tile group flex items-center gap-2 rounded-xl border border-border/60 p-2 text-left transition-all"
+                      >
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                          <FileUp className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[11.5px] font-semibold text-foreground">
+                            Import
+                          </p>
+                          <p className="truncate text-[10px] text-muted-foreground">
+                            .json / .md
+                          </p>
+                        </div>
+                      </button>
+
+                      {activeConversation && (
+                        <button
+                          type="button"
+                          onClick={() => runMenuAction(onOpenContextDialog)}
+                          className={cn(
+                            'studio-menu-tile group flex items-center gap-2 rounded-xl border border-border/60 p-2 text-left transition-all',
+                            isContextOverFreeTier && 'border-amber-500/45'
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
+                              isContextOverFreeTier
+                                ? 'bg-amber-500/15 text-amber-400'
+                                : 'bg-primary/15 text-primary'
+                            )}
+                          >
+                            <Cpu className="h-3.5 w-3.5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[11.5px] font-semibold text-foreground">
+                              Context
+                            </p>
+                            <p className="truncate font-mono text-[10px] text-muted-foreground">
+                              {(contextTokenEstimate / 1000).toFixed(1)}k • {contextUsagePct}%
+                            </p>
+                          </div>
+                        </button>
+                      )}
+
+                      {conversationArtifactsCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => runMenuAction(onOpenLatestArtifact)}
+                          className="studio-menu-tile group flex items-center gap-2 rounded-xl border border-border/60 p-2 text-left transition-all"
+                        >
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                            <Eye className="h-3.5 w-3.5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[11.5px] font-semibold text-foreground">
+                              Canvas
+                            </p>
+                            <p className="truncate text-[10px] text-muted-foreground">
+                              {conversationArtifactsCount} artifacts
+                            </p>
+                          </div>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Section 2: View, Shortcuts & Export */}
+                  <div>
+                    <p className="mb-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Tampilan & Aksi Cepat
+                    </p>
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => runMenuAction(onOpenCommandPalette)}
+                        className="flex w-full items-center justify-between rounded-xl border border-border/55 bg-muted/25 px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-accent/75"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Command className="h-3.5 w-3.5 text-primary" />
+                          <span>Command Palette</span>
+                        </span>
+                        <kbd className="rounded border border-border/70 bg-background/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          Ctrl+K
+                        </kbd>
+                      </button>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={onCycleSkin}
+                          className="flex items-center justify-between rounded-xl border border-border/55 bg-muted/25 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/75"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <Palette className="h-3.5 w-3.5 shrink-0 text-primary" />
+                            <span className="truncate">{SKIN_LABELS[skin]}</span>
+                          </span>
+                          <span
+                            className={cn('h-2 w-2 shrink-0 rounded-full', SKIN_SWATCH[skin])}
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => runMenuAction(onToggleZenMode)}
+                          className={cn(
+                            'flex items-center justify-between rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors',
+                            zenMode
+                              ? 'border-primary/45 bg-primary/15 text-primary'
+                              : 'border-border/55 bg-muted/25 text-foreground hover:bg-accent/75'
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            {zenMode ? (
+                              <Minimize2 className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <Maximize2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            )}
+                            <span className="truncate">{zenMode ? 'Exit Zen' : 'Zen Mode'}</span>
+                          </span>
+                          <span className="font-mono text-[9px] text-muted-foreground">
+                            Ctrl+\
+                          </span>
+                        </button>
+                      </div>
+
+                      {activeConversation && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-border/55 bg-muted/25 px-2.5 py-1.5">
+                          <span className="text-[11px] font-medium text-muted-foreground">
+                            Export Chat
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => runMenuAction(() => onExportConversation('md'))}
+                              className="inline-flex h-6 items-center gap-1 rounded-lg border border-border/60 bg-background/70 px-2 font-mono text-[10.5px] font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-accent"
+                            >
+                              <FileText className="h-3 w-3 text-primary" />
+                              .md
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => runMenuAction(() => onExportConversation('json'))}
+                              className="inline-flex h-6 items-center gap-1 rounded-lg border border-border/60 bg-background/70 px-2 font-mono text-[10.5px] font-medium text-foreground transition-colors hover:border-primary/45 hover:bg-accent"
+                            >
+                              <FileJson className="h-3 w-3 text-primary" />
+                              .json
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Section 3: PWA & App */}
+                  <div>
+                    {needRefresh ? (
+                      <button
+                        type="button"
+                        onClick={() => runMenuAction(onApplyPwaUpdate)}
+                        className="flex w-full items-center justify-between rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-2 text-xs font-semibold text-emerald-400 transition-colors hover:bg-emerald-500/20"
+                      >
+                        <span className="flex items-center gap-2">
+                          <RefreshCw
+                            className={cn('h-3.5 w-3.5', pwaApplying && 'animate-spin')}
+                          />
+                          <span>Update PWA Tersedia — Reload</span>
+                        </span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={pwaChecking}
+                          onClick={onCheckPwaUpdate}
+                          className="flex flex-1 items-center justify-between rounded-xl border border-border/55 bg-muted/25 px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/75 disabled:opacity-60"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <RefreshCw
+                              className={cn(
+                                'h-3.5 w-3.5 text-primary',
+                                pwaChecking && 'animate-spin'
+                              )}
+                            />
+                            <span>{pwaChecking ? 'Memeriksa...' : 'Cek Update PWA'}</span>
+                          </span>
+                        </button>
+                        {!isStandalone && (
+                          <button
+                            type="button"
+                            onClick={() => runMenuAction(onInstallApp)}
+                            className="flex items-center gap-1.5 rounded-xl border border-primary/35 bg-primary/10 px-2.5 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/20"
+                          >
+                            <MonitorDown className="h-3.5 w-3.5" />
+                            <span>Install</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <DropdownMenuLabel className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Workspace & Tools
-              </DropdownMenuLabel>
-              <DropdownMenuItem onClick={onToggleDevicePanel}>
-                <MonitorSmartphone className="h-3.5 w-3.5 text-primary" />
-                Device Control Center
-              </DropdownMenuItem>
-              {workspaceFileCount > 0 && (
-                <DropdownMenuItem onClick={onToggleWorkspace}>
-                  <FileCode2 className="h-3.5 w-3.5 text-emerald-400" />
-                  Emergent IDE ({isVmBacked && vmTotalFiles ? vmTotalFiles : workspaceFileCount}{' '}
-                  files)
-                </DropdownMenuItem>
-              )}
-              {conversationArtifactsCount > 0 && (
-                <DropdownMenuItem onClick={onOpenLatestArtifact}>
-                  <Eye className="h-3.5 w-3.5 text-primary" />
-                  Buka Canvas ({conversationArtifactsCount})
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onClick={onOpenGithubDialog}>
-                <FolderGit2 className="h-3.5 w-3.5 text-primary" />
-                <span className="truncate">
-                  {githubProject ? `GitHub: ${githubProject.repo}` : 'Hubungkan GitHub'}
-                </span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onOpenImportDialog}>
-                <FileUp className="h-3.5 w-3.5 text-primary" />
-                Import Konteks (.json / .md)
-              </DropdownMenuItem>
-              {activeConversation && (
-                <DropdownMenuItem onClick={onOpenContextDialog}>
-                  <Cpu className="h-3.5 w-3.5 text-primary" />
-                  Context Window Manager
-                </DropdownMenuItem>
-              )}
-
-              <DropdownMenuSeparator />
-
-              <DropdownMenuLabel className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                View & System
-              </DropdownMenuLabel>
-              <DropdownMenuItem onClick={onOpenCommandPalette}>
-                <Command className="h-3.5 w-3.5 text-primary" />
-                Command Palette (Ctrl+K)
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onCycleSkin}>
-                <Palette className="h-3.5 w-3.5" />
-                Skin: {SKIN_LABELS[skin]}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onToggleZenMode}>
-                {zenMode ? (
-                  <Minimize2 className="h-3.5 w-3.5" />
-                ) : (
-                  <Maximize2 className="h-3.5 w-3.5" />
-                )}
-                {zenMode ? 'Keluar Zen Focus' : 'Zen Focus Mode'}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onOpenSettings}>
-                <Radio
-                  className={cn(
-                    'h-3.5 w-3.5',
-                    demoMode
-                      ? 'text-amber-500'
-                      : hasInvalidKeys
-                        ? 'text-rose-400'
-                        : hasPoolIssues
-                          ? 'text-amber-400'
-                          : 'text-emerald-500'
-                  )}
-                />
-                Status: {sseLabel}
-              </DropdownMenuItem>
-
-              {!isStandalone && (
-                <DropdownMenuItem onClick={onInstallApp}>
-                  <MonitorDown className="h-3.5 w-3.5 text-primary" />
-                  Install Adam Studio App
-                </DropdownMenuItem>
-              )}
-              {needRefresh ? (
-                <DropdownMenuItem
-                  onClick={onApplyPwaUpdate}
-                  className="text-emerald-400 focus:text-emerald-300"
+              {/* Pinned Footer Bar */}
+              <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-muted/35 px-3 py-2">
+                <button
+                  type="button"
+                  onClick={() => runMenuAction(onOpenSettings)}
+                  className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
                 >
-                  <RefreshCw className={cn('h-3.5 w-3.5', pwaApplying && 'animate-spin')} />
-                  Update PWA Tersedia — Reload
-                </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem disabled={pwaChecking} onClick={onCheckPwaUpdate}>
-                  <RefreshCw
-                    className={cn('h-3.5 w-3.5 text-primary', pwaChecking && 'animate-spin')}
+                  <span
+                    className={cn(
+                      'h-2 w-2 shrink-0 rounded-full',
+                      demoMode
+                        ? 'bg-amber-400'
+                        : hasInvalidKeys
+                          ? 'bg-rose-400'
+                          : hasPoolIssues
+                            ? 'bg-amber-400'
+                            : 'bg-emerald-400'
+                    )}
                   />
-                  {pwaChecking ? 'Memeriksa Update PWA...' : 'Cek Update PWA'}
-                </DropdownMenuItem>
-              )}
+                  <span className="truncate font-mono">{sseLabel}</span>
+                </button>
 
-              {activeConversation && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => onExportConversation('md')}>
-                    <FileText className="h-3.5 w-3.5" />
-                    Export Markdown (.md)
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onExportConversation('json')}>
-                    <FileJson className="h-3.5 w-3.5" />
-                    Export JSON (.json)
-                  </DropdownMenuItem>
-                </>
-              )}
-
-              <DropdownMenuSeparator />
-
-              <DropdownMenuItem onClick={onOpenSettings}>
-                <Settings className="h-3.5 w-3.5" />
-                Settings & API Key Pool
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => runMenuAction(onOpenSettings)}
+                  className="h-7 gap-1.5 rounded-xl px-2.5 text-xs font-semibold"
+                >
+                  <Settings className="h-3.5 w-3.5 text-primary" />
+                  <span>Settings</span>
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
         </div>
       </div>
 
