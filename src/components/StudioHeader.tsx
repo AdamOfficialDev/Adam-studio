@@ -842,7 +842,7 @@ export const StudioHeader = memo(function StudioHeader({
                 )}
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Zen Focus Mode (Ctrl+\)</TooltipContent>
+            <TooltipContent side="bottom">Zen Focus Mode (Ctrl+\)</TooltipContent>
           </Tooltip>
 
           {/* Rich Categorized Studio Menu (Universal Fallback) */}

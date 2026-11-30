@@ -2036,7 +2036,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <TooltipProvider>
+      <TooltipProvider delayDuration={200} skipDelayDuration={100}>
         <Toaster
         position={isMobileViewport ? 'top-center' : 'top-right'}
         theme={settings.skin === 'paper' ? 'light' : 'dark'}

@@ -1667,8 +1667,8 @@ const handleEnhancePrompt = async () => {
         </div>
 
         {/* Desktop Toolbar — Single-Row Ergonomic Studio Layout */}
-        <div className="chat-composer-toolbar hidden items-center justify-between gap-2 sm:flex">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="chat-composer-toolbar hidden items-center justify-between gap-1.5 sm:flex sm:gap-2">
+          <div className="composer-toolbar-left flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:gap-1.5">
             <input
               ref={fileInputRef}
               type="file"
@@ -1697,7 +1697,14 @@ const handleEnhancePrompt = async () => {
                   title="Chat Mode"
                 >
                   <MessageSquare className="h-3 w-3 shrink-0" />
-                  <span className="composer-cq-mode-label">Chat</span>
+                  <span
+                    className={cn(
+                      'composer-cq-mode-label',
+                      builderMode !== 'chat' && 'composer-cq-mode-inactive'
+                    )}
+                  >
+                    Chat
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1712,7 +1719,14 @@ const handleEnhancePrompt = async () => {
                   title="Emergent Autonomous App Builder"
                 >
                   <Rocket className="h-3 w-3 shrink-0" />
-                  <span className="composer-cq-mode-label">Emergent</span>
+                  <span
+                    className={cn(
+                      'composer-cq-mode-label',
+                      builderMode !== 'emergent' && 'composer-cq-mode-inactive'
+                    )}
+                  >
+                    Emergent
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1727,7 +1741,14 @@ const handleEnhancePrompt = async () => {
                   title="Device Control Operator (Desktop / HP)"
                 >
                   <MonitorSmartphone className="h-3 w-3 shrink-0" />
-                  <span className="composer-cq-mode-label">Device</span>
+                  <span
+                    className={cn(
+                      'composer-cq-mode-label',
+                      builderMode !== 'device' && 'composer-cq-mode-inactive'
+                    )}
+                  >
+                    Device
+                  </span>
                 </button>
               </div>
             )}
@@ -2096,7 +2117,7 @@ const handleEnhancePrompt = async () => {
                 type="button"
                 disabled={isStreaming}
                 onClick={onOpenModelDialog}
-                className="composer-cq-model-pill inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-xl border border-border/65 bg-background/55 px-2.5 text-xs font-medium text-foreground/90 transition-colors hover:border-primary/45 hover:bg-accent/75 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                className="composer-cq-model-pill inline-flex h-8 min-w-0 items-center gap-1.5 rounded-xl border border-border/65 bg-background/55 px-2.5 text-xs font-medium text-foreground/90 transition-colors hover:border-primary/45 hover:bg-accent/75 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                 title={`Model aktif: ${modelInfo.name} (${modelInfo.id}) — klik untuk ganti model`}
                 aria-label={`Pilih model AI, saat ini ${modelInfo.name}`}
               >
