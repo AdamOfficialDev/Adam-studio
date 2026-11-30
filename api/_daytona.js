@@ -103,22 +103,66 @@ export async function ensureDaytonaSandbox({ sandboxId, projectId, apiKey, apiUr
   }
 
   if (!sb) {
-    sb = await daytonaFetch(`${apiUrl}/sandbox`, {
-      method: 'POST',
-      apiKey,
-      signal,
-      timeoutMs: 35000,
-      body: {
-        language: 'typescript',
+    const parseEnvInt = (name, fallback, minVal) => {
+      const n = Number(process.env?.[name]);
+      return Number.isFinite(n) && n >= minVal ? Math.floor(n) : fallback;
+    };
+    const reqCpu = parseEnvInt('DAYTONA_SANDBOX_CPU', 2, 1);
+    const reqMem = parseEnvInt('DAYTONA_SANDBOX_MEMORY', 4, 1);
+    const reqDisk = parseEnvInt('DAYTONA_SANDBOX_DISK', 10, 3);
+    const envSnapshot = String(process.env?.DAYTONA_SANDBOX_SNAPSHOT || '').trim();
+    const defaultSnapshot =
+      envSnapshot || (reqMem >= 8 || reqCpu >= 4 ? 'daytona-large' : 'daytona-medium');
+    const labels = {
+      app: 'adam-studio',
+      source: 'adam-studio',
+      ...(projectId ? { adamProjectId: String(projectId) } : {}),
+    };
+    const baseBody = {
+      language: 'typescript',
+      public: true,
+      autoStopInterval: 15,
+      labels,
+    };
+    const candidates = [
+      {
+        snapshot: defaultSnapshot,
         public: true,
         autoStopInterval: 15,
-        labels: {
-          app: 'adam-studio',
-          source: 'adam-studio',
-          ...(projectId ? { adamProjectId: String(projectId) } : {}),
-        },
+        labels,
       },
-    });
+      ...(defaultSnapshot !== 'daytona-medium'
+        ? [{ snapshot: 'daytona-medium', public: true, autoStopInterval: 15, labels }]
+        : []),
+      {
+        ...baseBody,
+        buildInfo: {
+          dockerfileContent:
+            'FROM node:22-bookworm\nRUN apt-get update && apt-get install -y git curl psmisc python3 && rm -rf /var/lib/apt/lists/*',
+        },
+        cpu: reqCpu,
+        memory: reqMem,
+        disk: reqDisk,
+      },
+      baseBody,
+    ];
+    let lastCreateErr = null;
+    for (const candidateBody of candidates) {
+      try {
+        sb = await daytonaFetch(apiUrl + '/sandbox', {
+          method: 'POST',
+          apiKey,
+          signal,
+          timeoutMs: 35000,
+          body: candidateBody,
+        });
+        break;
+      } catch (err) {
+        lastCreateErr = err;
+        if (![400, 422].includes(err?.status)) throw err;
+      }
+    }
+    if (!sb) throw lastCreateErr ?? new Error('Gagal membuat Daytona sandbox.');
   } else if (sb.state === 'stopped' || sb.state === 'archived') {
     await daytonaFetch(`${apiUrl}/sandbox/${encodeURIComponent(sb.id)}/start`, {
       method: 'POST',
