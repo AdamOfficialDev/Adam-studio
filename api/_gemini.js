@@ -2269,6 +2269,33 @@ export async function runResilientGeminiChat({
     return;
   }
 
+  if (workspaceState.plan && workspaceState.planTouchedThisTurn) {
+    const rawTasks = Array.isArray(workspaceState.plan.tasks) ? workspaceState.plan.tasks : [];
+    const hasFailed =
+      workspaceState.plan.status === 'error' || rawTasks.some((t) => t.status === 'failed');
+    const needsFinalize =
+      workspaceState.plan.status !== (hasFailed ? 'error' : 'ready') ||
+      rawTasks.some((t) => t.status === 'in_progress' || (!hasFailed && t.status === 'pending'));
+
+    if (needsFinalize) {
+      const finalizedTasks = rawTasks.map((t) => {
+        if (hasFailed) {
+          return t.status === 'in_progress' ? { ...t, status: 'failed' } : t;
+        }
+        return t.status === 'completed' || t.status === 'failed'
+          ? t
+          : { ...t, status: 'completed' };
+      });
+      workspaceState.plan = {
+        ...workspaceState.plan,
+        tasks: finalizedTasks,
+        status: hasFailed ? 'error' : 'ready',
+        updatedAt: Date.now(),
+      };
+      sendEvent('workspace_plan', { plan: workspaceState.plan });
+    }
+  }
+
   sendEvent('done', {
     model: activeModel,
     finishReason: lastFinishReason || 'STOP',
