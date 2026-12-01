@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { BrandLogoMark } from '@/components/BrandLogo';
-import { EmergentClarificationCard } from '@/components/EmergentPlanCard';
+import { EmergentClarificationCard, EmergentPlanCard } from '@/components/EmergentPlanCard';
 import { ThinkingCard } from '@/components/ThinkingCard';
 import { ToolTraceCard } from '@/components/ToolTraceCard';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -62,6 +62,8 @@ interface ChatMessageProps {
   onOpenArtifact: (artifact: ArtifactItem) => void;
   onPreviewImage: (url: string) => void;
   onSubmitClarification?: (messageId: string, replyText: string, summaryText: string) => void;
+  workspaceFileCount?: number;
+  onOpenWorkspace?: () => void;
 }
 
 export const ChatMessage = memo(function ChatMessage({
@@ -78,6 +80,8 @@ export const ChatMessage = memo(function ChatMessage({
   onOpenArtifact,
   onPreviewImage,
   onSubmitClarification,
+  workspaceFileCount,
+  onOpenWorkspace,
 }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -534,6 +538,16 @@ export const ChatMessage = memo(function ChatMessage({
           thinkingDurationMs={message.metrics?.thinkingDurationMs}
           thinkingEnabled={thinkingEnabled}
         />
+
+        {message.plan && (
+          <EmergentPlanCard
+            plan={message.plan}
+            fileCount={workspaceFileCount}
+            onOpenWorkspace={onOpenWorkspace}
+            compact={compact}
+            isLive={Boolean(message.isStreaming)}
+          />
+        )}
 
         <ToolTraceCard events={message.toolEvents} isStreaming={message.isStreaming} />
 

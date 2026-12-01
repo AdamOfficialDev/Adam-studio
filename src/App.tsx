@@ -725,6 +725,7 @@ export default function App() {
       let accUsage: TokenUsage | undefined = continueMessage?.usage;
       let accGrounding: GroundingMetadataInfo | undefined = continueMessage?.grounding;
       let accClarification: EmergentClarification | undefined = undefined;
+      let accPlan: EmergentPlan | undefined = continueMessage?.plan;
       let accDeviceApproval: DeviceApprovalRequest | null = null;
       let chunkCount = 0;
 
@@ -1268,6 +1269,7 @@ export default function App() {
                                 thought: accThought || undefined,
                                 toolEvents: accTools.length > 0 ? accTools : undefined,
                                 ...(accClarification ? { clarification: accClarification } : {}),
+                                ...(accPlan ? { plan: accPlan } : {}),
                                 statusText: undefined,
                                 usage: accUsage,
                                 isStreaming: false,
@@ -1378,6 +1380,9 @@ export default function App() {
                               ...m,
                               content: accContent,
                               thought: accThought || undefined,
+                              toolEvents: accTools.length > 0 ? accTools : undefined,
+                              ...(accClarification ? { clarification: accClarification } : {}),
+                              ...(accPlan ? { plan: accPlan } : {}),
                               statusText: undefined,
                               isStreaming: false,
                             }
@@ -2270,11 +2275,6 @@ export default function App() {
                             <StreamingChatMessage
                       onSubmitClarification={handleSubmitClarification}
                         convId={activeConversation.id}
-                        livePlan={
-                          msg.id === lastAssistantId && isStreamingActive
-                            ? activeConversation.workspace?.plan || null
-                            : null
-                        }
                         workspaceFileCount={
                           Object.keys(activeConversation.workspace?.files || {}).length
                         }

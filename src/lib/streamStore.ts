@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type {
   DeviceApprovalRequest,
   EmergentClarification,
+  EmergentPlan,
   GroundingMetadataInfo,
   TokenUsage,
   ToolTraceItem,
@@ -15,6 +16,7 @@ export interface ActiveStreamState {
   statusText?: string;
   toolEvents?: ToolTraceItem[];
   clarification?: EmergentClarification;
+  plan?: EmergentPlan;
   deviceApproval?: DeviceApprovalRequest | null;
   grounding?: GroundingMetadataInfo;
   tps: number;

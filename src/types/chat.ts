@@ -215,6 +215,7 @@ export interface ChatMessage {
   statusText?: string;
   toolEvents?: ToolTraceItem[];
   clarification?: EmergentClarification;
+  plan?: EmergentPlan;
   grounding?: GroundingMetadataInfo;
   visualTarget?: VisualTarget;
   attachments?: Attachment[];

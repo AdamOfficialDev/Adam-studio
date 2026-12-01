@@ -555,6 +555,7 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
         updatedAt: Date.now(),
       };
       workspaceState.plan = plan;
+      workspaceState.planTouchedThisTurn = true;
       sendEvent('workspace_plan', { plan });
       return {
         ok: true,
@@ -567,20 +568,79 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
       if (!workspaceState.plan) {
         return { ok: false, summary: 'Plan belum dibuat', response: { error: 'Panggil emergent_set_plan terlebih dahulu.' } };
       }
-      const taskId = String(args?.taskId || '');
-      const status = String(args?.status || 'completed');
-      const tasks = workspaceState.plan.tasks.map((t) =>
-        t.id === taskId ? { ...t, status, ...(args?.detail ? { detail: String(args.detail) } : {}) } : t
-      );
+      const rawTaskId = String(args?.taskId || '').trim();
+      const status = String(args?.status || 'completed').trim();
+      const tasksList = Array.isArray(workspaceState.plan.tasks) ? workspaceState.plan.tasks : [];
+
+      const normId = (val) => String(val || '').trim().toLowerCase().replace(/[_\s]+/g, '-');
+      const targetNorm = normId(rawTaskId);
+
+      let matchedIdx = tasksList.findIndex((t) => String(t.id) === rawTaskId);
+      if (matchedIdx === -1 && targetNorm) {
+        matchedIdx = tasksList.findIndex((t) => normId(t.id) === targetNorm);
+      }
+      if (matchedIdx === -1 && targetNorm) {
+        const numMatch = targetNorm.match(/^(?:task-|step-)?(\d+)$/);
+        if (numMatch) {
+          const oneBased = Number(numMatch[1]);
+          if (oneBased >= 1 && oneBased <= tasksList.length) {
+            matchedIdx = oneBased - 1;
+          }
+        }
+      }
+      if (matchedIdx === -1 && targetNorm) {
+        matchedIdx = tasksList.findIndex((t) => {
+          const titleNorm = normId(t.title);
+          return titleNorm === targetNorm || titleNorm.includes(targetNorm) || targetNorm.includes(titleNorm);
+        });
+      }
+
+      if (matchedIdx === -1) {
+        return {
+          ok: false,
+          summary: `Task "${rawTaskId}" tidak ditemukan`,
+          response: {
+            error: `Task ID "${rawTaskId}" tidak ditemukan di plan aktif.`,
+            availableTasks: tasksList.map((t) => ({ id: t.id, title: t.title, status: t.status })),
+          },
+        };
+      }
+
+      const matchedTask = tasksList[matchedIdx];
+      const tasks = tasksList.map((t, idx) => {
+        if (idx === matchedIdx) {
+          return { ...t, status, ...(args?.detail ? { detail: String(args.detail) } : {}) };
+        }
+        // Jika maju ke task baru (in_progress) pada indeks lebih tinggi, selesaikan task sebelumnya yang masih in_progress
+        if (status === 'in_progress' && idx < matchedIdx && t.status === 'in_progress') {
+          return { ...t, status: 'completed' };
+        }
+        return t;
+      });
+
       const allDone = tasks.length > 0 && tasks.every((t) => t.status === 'completed');
+      const hasFailed = tasks.some((t) => t.status === 'failed');
       workspaceState.plan = {
         ...workspaceState.plan,
         tasks,
-        status: args?.planStatus || (allDone ? 'verifying' : workspaceState.plan.status),
+        status:
+          args?.planStatus ||
+          (hasFailed
+            ? 'error'
+            : allDone
+              ? 'verifying'
+              : status === 'in_progress' && workspaceState.plan.status === 'planning'
+                ? 'building'
+                : workspaceState.plan.status),
         updatedAt: Date.now(),
       };
+      workspaceState.planTouchedThisTurn = true;
       sendEvent('workspace_plan', { plan: workspaceState.plan });
-      return { ok: true, summary: "Task " + taskId + " -> " + status, response: { ok: true, taskId, status } };
+      return {
+        ok: true,
+        summary: `Task ${matchedTask.id} -> ${status}`,
+        response: { ok: true, taskId: matchedTask.id, status, completedCount: tasks.filter((t) => t.status === 'completed').length, totalTasks: tasks.length },
+      };
     }
 
     if (name === 'workspace_list_files') {
@@ -913,11 +973,24 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
         }
       }
       if (workspaceState.plan) {
+        const hadFailed = Array.isArray(workspaceState.plan.tasks)
+          ? workspaceState.plan.tasks.some((t) => t.status === 'failed')
+          : false;
+        const nextTasks = Array.isArray(workspaceState.plan.tasks)
+          ? workspaceState.plan.tasks.map((t) => {
+              if (issues.length === 0) {
+                return t.status === 'failed' ? t : { ...t, status: 'completed' };
+              }
+              return t;
+            })
+          : [];
         workspaceState.plan = {
           ...workspaceState.plan,
-          status: issues.length === 0 ? 'ready' : 'error',
+          tasks: nextTasks,
+          status: issues.length === 0 ? (hadFailed ? 'error' : 'ready') : 'error',
           updatedAt: Date.now(),
         };
+        workspaceState.planTouchedThisTurn = true;
         sendEvent('workspace_plan', { plan: workspaceState.plan });
       }
       return {
@@ -1703,7 +1776,11 @@ export async function runResilientGeminiChat({
       workspaceSnapshot && workspaceSnapshot.files && typeof workspaceSnapshot.files === 'object'
         ? { ...workspaceSnapshot.files }
         : {},
-    plan: workspaceSnapshot && workspaceSnapshot.plan ? workspaceSnapshot.plan : null,
+    plan:
+      continueFrom && workspaceSnapshot && workspaceSnapshot.plan
+        ? workspaceSnapshot.plan
+        : null,
+    planTouchedThisTurn: false,
     daytonaSandboxId: workspaceSnapshot?.daytonaSandboxId || undefined,
     vmBacked: Boolean(workspaceSnapshot?.vmBacked || (vmTreeInit && vmTreeInit.length > 0)),
     vmFileTree: vmTreeInit,

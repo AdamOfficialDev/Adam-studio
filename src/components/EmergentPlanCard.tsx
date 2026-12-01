@@ -1,14 +1,19 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
-  Circle,
-  Code2,
-  Loader2,
-  Rocket,
   ArrowRight,
   Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Circle,
+  Clock,
+  Code2,
+  Layers,
   Lightbulb,
+  Loader2,
+  Rocket,
+  ShieldCheck,
   Sparkles,
   Wand2,
 } from 'lucide-react';
@@ -21,87 +26,192 @@ interface EmergentPlanCardProps {
   fileCount?: number;
   onOpenWorkspace?: () => void;
   compact?: boolean;
+  isLive?: boolean;
 }
 
 const STATUS_META: Record<
   EmergentPlan['status'],
-  { label: string; badgeClass: string }
+  { label: string; badgeClass: string; accentClass: string; stepIndex: number }
 > = {
   planning: {
     label: 'Planning',
-    badgeClass: 'border-sky-500/35 bg-sky-500/15 text-sky-700 dark:text-sky-300',
+    badgeClass: 'border-sky-500/35 bg-sky-500/15 text-sky-600 dark:text-sky-300',
+    accentClass: 'from-sky-500/20 via-primary/10 to-transparent',
+    stepIndex: 0,
   },
   building: {
     label: 'Building',
     badgeClass: 'border-primary/40 bg-primary/15 text-primary',
+    accentClass: 'from-primary/20 via-indigo-500/10 to-transparent',
+    stepIndex: 1,
   },
   verifying: {
     label: 'Verifying',
-    badgeClass: 'border-amber-500/35 bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    badgeClass: 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300',
+    accentClass: 'from-amber-500/20 via-primary/10 to-transparent',
+    stepIndex: 2,
   },
   ready: {
     label: 'Ready',
-    badgeClass: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    badgeClass: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300',
+    accentClass: 'from-emerald-500/20 via-primary/8 to-transparent',
+    stepIndex: 3,
   },
   error: {
     label: 'Needs Fix',
     badgeClass: 'border-destructive/40 bg-destructive/15 text-destructive',
+    accentClass: 'from-destructive/20 via-amber-500/8 to-transparent',
+    stepIndex: 2,
   },
 };
+
+const PIPELINE_STEPS = [
+  { id: 'planning', label: 'Plan' },
+  { id: 'building', label: 'Build' },
+  { id: 'verifying', label: 'Verify' },
+  { id: 'ready', label: 'Ready' },
+] as const;
 
 export const EmergentPlanCard = memo(function EmergentPlanCard({
   plan,
   fileCount = 0,
   onOpenWorkspace,
   compact = false,
+  isLive = false,
 }: EmergentPlanCardProps) {
   const total = plan.tasks.length;
   const completed = plan.tasks.filter((t) => t.status === 'completed').length;
-  const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-  const meta = STATUS_META[plan.status] || STATUS_META.building;
+  const failedCount = plan.tasks.filter((t) => t.status === 'failed').length;
+  const inProgressCount = plan.tasks.filter((t) => t.status === 'in_progress').length;
+  const pct = total > 0 ? Math.round((completed / total) * 100) : plan.status === 'ready' ? 100 : 0;
+
+  // Jika stream sudah tidak aktif namun plan masih berstatus building/verifying tanpa error, tampilkan badge yang jujur
+  const effectiveStatus: EmergentPlan['status'] =
+    !isLive && (plan.status === 'building' || plan.status === 'verifying' || plan.status === 'planning')
+      ? failedCount > 0
+        ? 'error'
+        : total > 0 && completed === total
+          ? 'ready'
+          : plan.status
+      : plan.status;
+
+  const meta = STATUS_META[effectiveStatus] || STATUS_META.building;
+  const [tasksExpanded, setTasksExpanded] = useState(() => isLive || effectiveStatus !== 'ready');
+
+  useEffect(() => {
+    if (isLive) setTasksExpanded(true);
+  }, [isLive]);
 
   return (
-    <div className="chat-card-surface my-2 overflow-hidden rounded-2xl border border-primary/35 ring-1 ring-primary/10">
-      <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-border/70 bg-gradient-to-r from-primary/[0.12] via-primary/[0.04] to-transparent px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-primary/30 bg-primary/15 text-primary shadow-sm">
-              <Rocket className="h-3.5 w-3.5" />
-            </span>
-            <span className="truncate text-xs font-semibold tracking-tight text-foreground sm:text-sm">
-              {plan.title}
-            </span>
-            <span
-              className={cn(
-                'rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold',
-                meta.badgeClass
-              )}
-            >
-              {meta.label}
-            </span>
+    <div className="chat-card-surface group/plan relative my-2.5 overflow-hidden rounded-2xl border border-primary/30 shadow-lg ring-1 ring-primary/10">
+      {/* Top gradient ambient bar */}
+      <div
+        className={cn(
+          'border-b border-border/70 bg-gradient-to-r px-4 py-3.5',
+          meta.accentClass
+        )}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={cn(
+                  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border shadow-sm',
+                  effectiveStatus === 'ready'
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500'
+                    : effectiveStatus === 'error'
+                      ? 'border-destructive/40 bg-destructive/15 text-destructive'
+                      : 'border-primary/35 bg-primary/15 text-primary'
+                )}
+              >
+                {effectiveStatus === 'ready' ? (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                ) : (
+                  <Rocket className={cn('h-3.5 w-3.5', isLive && 'animate-pulse')} />
+                )}
+              </span>
+
+              <span className="truncate text-xs font-semibold tracking-tight text-foreground sm:text-[13.5px]">
+                {plan.title}
+              </span>
+
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold',
+                  meta.badgeClass
+                )}
+              >
+                {isLive && effectiveStatus !== 'ready' && effectiveStatus !== 'error' && (
+                  <span className="h-1.5 w-1.5 animate-ping rounded-full bg-current" />
+                )}
+                {meta.label}
+              </span>
+            </div>
+
+            {!compact && plan.summary && (
+              <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted-foreground">
+                {plan.summary}
+              </p>
+            )}
           </div>
-          {!compact && plan.summary && (
-            <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted-foreground">
-              {plan.summary}
-            </p>
+
+          {onOpenWorkspace && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={onOpenWorkspace}
+              className="h-7 shrink-0 gap-1.5 rounded-xl border border-primary/35 bg-primary/15 px-3 text-[11px] font-semibold text-primary shadow-sm transition-all hover:bg-primary/25"
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              <span>{fileCount > 0 ? `Buka IDE (${fileCount})` : 'Buka IDE'}</span>
+            </Button>
           )}
         </div>
 
-        {onOpenWorkspace && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={onOpenWorkspace}
-            className="h-7 shrink-0 gap-1.5 rounded-xl border border-primary/35 bg-primary/15 px-3 text-[11px] font-semibold text-primary shadow-sm hover:bg-primary/25"
-          >
-            <Code2 className="h-3.5 w-3.5" />
-            <span>{fileCount > 0 ? 'Buka IDE (' + fileCount + ')' : 'Buka IDE'}</span>
-          </Button>
-        )}
+        {/* 4-Phase Visual Stepper */}
+        <div className="mt-3 grid grid-cols-4 gap-1.5">
+          {PIPELINE_STEPS.map((step, idx) => {
+            const isStepError = effectiveStatus === 'error' && idx === meta.stepIndex;
+            const isStepDone =
+              effectiveStatus === 'ready' || (!isStepError && idx < meta.stepIndex);
+            const isStepActive = !isStepError && idx === meta.stepIndex && effectiveStatus !== 'ready';
+            return (
+              <div
+                key={step.id}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-medium transition-colors',
+                  isStepDone
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : isStepError
+                      ? 'border-destructive/40 bg-destructive/15 text-destructive'
+                      : isStepActive
+                        ? 'border-primary/40 bg-primary/15 text-primary'
+                        : 'border-border/60 bg-background/45 text-muted-foreground/75'
+                )}
+              >
+                <span className="shrink-0">
+                  {isStepDone ? (
+                    <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                  ) : isStepError ? (
+                    <AlertTriangle className="h-3 w-3" />
+                  ) : isStepActive && isLive ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : isStepActive ? (
+                    <Clock className="h-3 w-3" />
+                  ) : (
+                    <Circle className="h-2.5 w-2.5 opacity-50" />
+                  )}
+                </span>
+                <span className="truncate font-mono">{step.label}</span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       <div className="space-y-3 px-4 py-3">
+        {/* Stack Pills + Task Telemetry */}
         <div className="flex flex-wrap items-center gap-1.5">
           {plan.stack.map((tech) => (
             <span
@@ -112,24 +222,85 @@ export const EmergentPlanCard = memo(function EmergentPlanCard({
               {tech}
             </span>
           ))}
-          <span className="ml-auto rounded-md border border-border/70 bg-background/75 px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-muted-foreground">
-            {completed}/{total} ({pct}%)
-          </span>
+
+          <div className="ml-auto flex items-center gap-1.5">
+            {total > 0 && !compact && (
+              <button
+                type="button"
+                onClick={() => setTasksExpanded((prev) => !prev)}
+                className="inline-flex items-center gap-1 rounded-lg border border-border/70 bg-background/80 px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                title={tasksExpanded ? 'Ciutkan daftar task' : 'Lihat seluruh task'}
+              >
+                <Layers className="h-2.5 w-2.5 text-primary" />
+                <span>
+                  {completed}/{total} ({pct}%)
+                </span>
+                {tasksExpanded ? (
+                  <ChevronUp className="h-3 w-3" />
+                ) : (
+                  <ChevronDown className="h-3 w-3" />
+                )}
+              </button>
+            )}
+            {(compact || total === 0) && (
+              <span className="rounded-md border border-border/70 bg-background/75 px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-muted-foreground">
+                {completed}/{total} ({pct}%)
+              </span>
+            )}
+          </div>
         </div>
 
+        {/* Progress Bar */}
         <div className="h-2 w-full overflow-hidden rounded-full bg-muted/85 p-0.5">
           <div
             className={cn(
-              'h-full rounded-full bg-gradient-to-r from-primary/80 to-primary shadow-[0_0_12px_hsl(var(--primary)/0.45)] transition-[width] duration-300',
-              plan.status === 'building' && 'chat-shimmer-track'
+              'h-full rounded-full transition-[width] duration-300',
+              effectiveStatus === 'ready'
+                ? 'bg-gradient-to-r from-emerald-500/85 to-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.45)]'
+                : effectiveStatus === 'error'
+                  ? 'bg-gradient-to-r from-destructive/80 to-amber-500'
+                  : 'bg-gradient-to-r from-primary/80 to-primary shadow-[0_0_12px_hsl(var(--primary)/0.45)]',
+              isLive && effectiveStatus === 'building' && 'chat-shimmer-track'
             )}
-            style={{ width: pct + '%' }}
+            style={{ width: `${pct}%` }}
           />
         </div>
 
-        {!compact && plan.tasks.length > 0 && (
+        {/* Mini Task Status Counters when collapsed */}
+        {!compact && !tasksExpanded && total > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/50 px-3 py-1.5 text-[11px] text-muted-foreground">
+            <span className="flex items-center gap-2 font-mono text-[10.5px]">
+              <span className="inline-flex items-center gap-1 text-emerald-500">
+                <CheckCircle2 className="h-3 w-3" />
+                {completed} selesai
+              </span>
+              {inProgressCount > 0 && (
+                <span className="inline-flex items-center gap-1 text-amber-400">
+                  <Clock className="h-3 w-3" />
+                  {inProgressCount} tertunda
+                </span>
+              )}
+              {failedCount > 0 && (
+                <span className="inline-flex items-center gap-1 text-destructive">
+                  <AlertTriangle className="h-3 w-3" />
+                  {failedCount} gagal
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => setTasksExpanded(true)}
+              className="font-medium text-primary hover:underline"
+            >
+              Tampilkan detail
+            </button>
+          </div>
+        )}
+
+        {/* Task List */}
+        {!compact && tasksExpanded && plan.tasks.length > 0 && (
           <div className="space-y-1.5 pt-0.5">
-            {plan.tasks.map((task) => {
+            {plan.tasks.map((task, idx) => {
               const isRunning = task.status === 'in_progress';
               const isDone = task.status === 'completed';
               const isFailed = task.status === 'failed';
@@ -137,31 +308,40 @@ export const EmergentPlanCard = memo(function EmergentPlanCard({
                 <div
                   key={task.id}
                   className={cn(
-                    'flex items-start gap-2 rounded-xl border px-2.5 py-2 text-xs transition-colors',
-                    isRunning
-                      ? 'border-primary/40 bg-primary/[0.08] text-foreground'
-                      : isDone
-                        ? 'border-emerald-500/20 bg-emerald-500/[0.04] text-foreground/90'
-                        : isFailed
-                          ? 'border-destructive/35 bg-destructive/[0.08] text-destructive'
-                          : 'border-border/60 bg-background/45 text-muted-foreground'
+                    'flex items-start gap-2.5 rounded-xl border px-3 py-2 text-xs transition-colors',
+                    isRunning && isLive
+                      ? 'border-primary/45 bg-primary/[0.09] text-foreground shadow-sm'
+                      : isRunning
+                        ? 'border-amber-500/35 bg-amber-500/[0.06] text-foreground'
+                        : isDone
+                          ? 'border-emerald-500/25 bg-emerald-500/[0.05] text-foreground/90'
+                          : isFailed
+                            ? 'border-destructive/35 bg-destructive/[0.08] text-destructive'
+                            : 'border-border/60 bg-background/45 text-muted-foreground'
                   )}
                 >
                   <span className="mt-0.5 shrink-0">
-                    {isRunning ? (
+                    {isRunning && isLive ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                    ) : isRunning ? (
+                      <Clock className="h-3.5 w-3.5 text-amber-400" />
                     ) : isDone ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                     ) : isFailed ? (
                       <AlertTriangle className="h-3.5 w-3.5 text-destructive" />
                     ) : (
-                      <Circle className="h-3.5 w-3.5 opacity-50" />
+                      <Circle className="h-3.5 w-3.5 opacity-45" />
                     )}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="font-medium leading-snug">{task.title}</div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-medium leading-snug">{task.title}</span>
+                      <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground/75">
+                        #{idx + 1}
+                      </span>
+                    </div>
                     {task.detail && (
-                      <div className="mt-0.5 text-[10px] text-muted-foreground">
+                      <div className="mt-0.5 text-[10.5px] leading-snug text-muted-foreground">
                         {task.detail}
                       </div>
                     )}
@@ -466,4 +646,3 @@ export const EmergentClarificationCard = memo(function EmergentClarificationCard
     </div>
   );
 });
-

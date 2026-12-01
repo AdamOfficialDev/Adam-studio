@@ -10,7 +10,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useMessageStreamOverride } from '@/lib/streamStore';
-import type { ArtifactItem, ChatMessage as ChatMessageType, EmergentPlan } from '@/types/chat';
+import type { ArtifactItem, ChatMessage as ChatMessageType } from '@/types/chat';
 
 interface StreamingChatMessageProps {
   convId: string;
@@ -28,7 +28,6 @@ interface StreamingChatMessageProps {
   onOpenArtifact: (artifact: ArtifactItem) => void;
   onPreviewImage: (url: string) => void;
   onSubmitClarification?: (messageId: string, replyText: string, summaryText: string) => void;
-  livePlan?: EmergentPlan | null;
   workspaceFileCount?: number;
   onOpenWorkspace?: () => void;
   onResolveDeviceApproval?: (approvalId: string, approved: boolean) => void | Promise<void>;
@@ -105,7 +104,6 @@ export const StreamingChatMessage = memo(function StreamingChatMessage({
   onOpenArtifact,
   onPreviewImage,
   onSubmitClarification,
-  livePlan = null,
   workspaceFileCount = 0,
   onOpenWorkspace,
   onResolveDeviceApproval,
@@ -138,10 +136,13 @@ export const StreamingChatMessage = memo(function StreamingChatMessage({
         onOpenArtifact={onOpenArtifact}
         onPreviewImage={onPreviewImage}
         onSubmitClarification={onSubmitClarification}
+        workspaceFileCount={workspaceFileCount}
+        onOpenWorkspace={onOpenWorkspace}
       />
     );
   }
 
+  const activePlan = override.plan || message.plan || null;
   const hasAnswerStarted = override.content.length > 0;
   const openLinesCount = split.openFenceCode ? split.openFenceCode.split('\n').length : 0;
 
@@ -190,11 +191,13 @@ export const StreamingChatMessage = memo(function StreamingChatMessage({
           hasTools={Boolean(override.toolEvents?.length)}
         />
 
-        {livePlan && (
+        {activePlan && (
           <EmergentPlanCard
-            plan={livePlan}
+            plan={activePlan}
             fileCount={workspaceFileCount}
             onOpenWorkspace={onOpenWorkspace}
+            compact={compact}
+            isLive={true}
           />
         )}
         <ToolTraceCard events={override.toolEvents} isStreaming={true} />
