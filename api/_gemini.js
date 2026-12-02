@@ -39,7 +39,8 @@ const EMERGENT_AGENT_SKILL = [
   '   - Untuk repo GitHub existing / Daytona VM: ikuti stack & package.json repo yang ada.',
   '4. PROGRESS TRACKING: Update progres setiap task via `emergent_update_task` (in_progress -> completed).',
   '5. SELF-VERIFICATION: Sebelum menyusun balasan akhir, panggil `workspace_verify_project` (dan pada repo VM-backed dengan Daytona aktif, verifikasi dengan `sandbox_run_command` seperti `npx tsc --noEmit` atau `npm run build`).',
-  '6. FINAL REPORT & NEXT SUGGESTIONS: Jangan tulis ulang semua isi kode ke chat. Berikan ringkasan elegan fitur, arsitektur file, hasil verifikasi, dan 2-3 saran peningkatan fitur berikutnya (opsional tawarkan opsi lanjutan).',
+  '6. FILE BESAR & RESUME: Gunakan `workspace_read_file` dengan `startLine`/`endLine` untuk file besar. Jika sesi dilanjutkan via Continue, periksa Plan Aktif dan lanjutkan task yang tersisa tanpa mengulang `emergent_set_plan` dari nol.',
+  '7. FINAL REPORT & NEXT SUGGESTIONS: Jangan tulis ulang semua isi kode ke chat. Berikan ringkasan elegan fitur, arsitektur file, hasil verifikasi, dan 2-3 saran peningkatan fitur berikutnya (opsional tawarkan opsi lanjutan).',
 ].join('\n');
 
 
@@ -138,6 +139,7 @@ async function executeDaytonaAgentTool({ name, args, workspaceState, daytonaConf
       if (out.sandboxId) workspaceState.daytonaSandboxId = out.sandboxId;
       workspaceState.vmBacked = true;
       if (workspaceState.dirtyPaths instanceof Set) workspaceState.dirtyPaths.clear();
+      if (workspaceState.deletedPaths instanceof Set) workspaceState.deletedPaths.clear();
       const clonedFiles = Array.isArray(out.files) ? out.files : [];
       for (const f of clonedFiles) {
         const p = normWsPath(f.path);
@@ -205,6 +207,7 @@ async function executeDaytonaAgentTool({ name, args, workspaceState, daytonaConf
           signal,
         });
         if (workspaceState.dirtyPaths instanceof Set) workspaceState.dirtyPaths.clear();
+        if (workspaceState.deletedPaths instanceof Set) workspaceState.deletedPaths.clear();
       }
       const res = await execDaytonaCommand({
         sandboxId: sb.id,
@@ -250,8 +253,9 @@ async function executeDaytonaAgentTool({ name, args, workspaceState, daytonaConf
         apiUrl: daytonaConfig.apiUrl,
         signal,
       });
-      if (out.ok && workspaceState.dirtyPaths instanceof Set) {
-        workspaceState.dirtyPaths.clear();
+      if (out.ok) {
+        if (workspaceState.dirtyPaths instanceof Set) workspaceState.dirtyPaths.clear();
+        if (workspaceState.deletedPaths instanceof Set) workspaceState.deletedPaths.clear();
       }
       if (out.sandboxId) workspaceState.daytonaSandboxId = out.sandboxId;
       if (out.ok && out.previewUrl) {
@@ -367,16 +371,24 @@ const WORKSPACE_TOOL_DECLARATIONS = [
   },
   {
     name: 'workspace_list_files',
-    description: 'Melihat daftar file yang saat ini ada di Emergent Virtual Workspace.',
-    parameters: { type: 'OBJECT', properties: {} },
+    description: 'Melihat daftar file yang saat ini ada di Emergent Virtual Workspace dan/atau Daytona VM.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        dir: { type: 'STRING', description: 'Filter subfolder opsional (misal src/components)' },
+        query: { type: 'STRING', description: 'Kata kunci filter path file opsional' },
+      },
+    },
   },
   {
     name: 'workspace_read_file',
-    description: 'Membaca isi lengkap satu file di Emergent Virtual Workspace.',
+    description: 'Membaca isi lengkap (atau rentang baris tertentu) satu file di Emergent Virtual Workspace atau Daytona VM.',
     parameters: {
       type: 'OBJECT',
       properties: {
         path: { type: 'STRING', description: 'Path file, misal src/App.tsx' },
+        startLine: { type: 'INTEGER', description: 'Baris awal opsional (1-based) untuk file besar' },
+        endLine: { type: 'INTEGER', description: 'Baris akhir opsional (1-based) untuk file besar' },
       },
       required: ['path'],
     },
@@ -455,8 +467,14 @@ function detectWsLang(p) {
 
 async function fetchFullWorkspaceFileContent(p, { files, workspaceState, daytonaConfig, githubProject, githubToken, startLine, endLine, signal }) {
   const existing = files[p];
-  if (existing && !isTruncatedWorkspaceFile(existing) && !startLine && !endLine) {
-    return { ok: true, content: existing.content, source: 'workspace' };
+  if (existing && !isTruncatedWorkspaceFile(existing)) {
+    const lines = existing.content.split('\n');
+    if (!startLine && !endLine) {
+      return { ok: true, content: existing.content, totalLines: lines.length, source: 'workspace' };
+    }
+    const a = startLine ? Math.max(1, Number(startLine)) - 1 : 0;
+    const b = endLine ? Math.min(lines.length, Number(endLine)) : lines.length;
+    return { ok: true, content: lines.slice(a, b).join('\n'), totalLines: lines.length, source: 'workspace' };
   }
   if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
     const vmRes = await readDaytonaFile({
@@ -487,11 +505,8 @@ async function fetchFullWorkspaceFileContent(p, { files, workspaceState, daytona
       return { ok: true, content: ghRes.response.content, totalLines: ghRes.response.totalLines, source: 'github' };
     }
   }
-  if (existing && !isTruncatedWorkspaceFile(existing)) {
-    const lines = existing.content.split('\n');
-    const a = startLine ? Math.max(1, Number(startLine)) - 1 : 0;
-    const b = endLine ? Number(endLine) : lines.length;
-    return { ok: true, content: lines.slice(a, b).join('\n'), totalLines: lines.length, source: 'workspace' };
+  if (existing) {
+    return { ok: true, content: existing.content, truncated: true, source: 'workspace-partial' };
   }
   return { ok: false, error: 'File tidak ditemukan di workspace maupun Daytona VM: ' + p };
 }
@@ -527,6 +542,7 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
         ...(args?.recommendation ? { recommendation: String(args.recommendation) } : {}),
         questions,
       };
+      workspaceState.clarificationEmitted = true;
       sendEvent('workspace_clarification', { clarification });
       return {
         ok: true,
@@ -659,7 +675,13 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
           workspaceState.vmFileTree = treePaths;
         }
       }
-      const ghTree = Array.isArray(githubProject?.treePaths) ? githubProject.treePaths : [];
+      const includeGhTree =
+        Boolean(workspaceState.vmBacked) ||
+        (Object.keys(files).length === 0 && Boolean(githubProject?.owner));
+      const ghTree =
+        includeGhTree && Array.isArray(githubProject?.treePaths)
+          ? githubProject.treePaths
+          : [];
       const deletedSet = workspaceState.deletedPaths instanceof Set ? workspaceState.deletedPaths : new Set();
       const mergedSet = new Set([...treePaths, ...ghTree, ...Object.keys(files)]);
       for (const dp of deletedSet) mergedSet.delete(dp);
@@ -684,36 +706,44 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
 
     if (name === 'workspace_read_file') {
       const p = normWsPath(args?.path);
-      if (!files[p]) {
-        if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
-          const vmRes = await readDaytonaFile({
-            sandboxId: workspaceState.daytonaSandboxId,
-            filePath: p,
-            startLine: args?.startLine,
-            endLine: args?.endLine,
-            apiKey: daytonaConfig.apiKey,
-            apiUrl: daytonaConfig.apiUrl,
-            signal,
-          }).catch((e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
-          if (vmRes?.ok && typeof vmRes.content === 'string') {
-            if (!args?.startLine && !args?.endLine) {
-              const lang = detectWsLang(p);
-              files[p] = { path: p, content: vmRes.content, language: lang, updatedAt: Date.now() };
-              sendEvent('workspace_file', { action: 'write', path: p, content: vmRes.content, language: lang });
-            }
-            return {
-              ok: true,
-              summary: 'Membaca dari Daytona VM: ' + p,
-              response: { path: p, content: vmRes.content, totalLines: vmRes.totalLines, source: 'daytona-vm' },
-            };
-          }
-          if (vmRes?.error) {
-            return { ok: false, summary: 'Gagal membaca ' + p, response: { error: vmRes.error } };
-          }
-        }
-        return { ok: false, summary: 'Tidak ditemukan: ' + p, response: { error: 'File tidak ditemukan: ' + p } };
+      if (!p) return { ok: false, summary: 'Path kosong', response: { error: 'Path wajib diisi' } };
+      const fetched = await fetchFullWorkspaceFileContent(p, {
+        files,
+        workspaceState,
+        daytonaConfig,
+        githubProject,
+        githubToken,
+        startLine: args?.startLine,
+        endLine: args?.endLine,
+        signal,
+      });
+      if (!fetched.ok || typeof fetched.content !== 'string') {
+        return {
+          ok: false,
+          summary: 'Gagal membaca ' + p,
+          response: { error: fetched.error || 'File tidak ditemukan: ' + p },
+        };
       }
-      return { ok: true, summary: 'Membaca ' + p, response: { path: p, content: files[p].content } };
+      if (
+        (fetched.source === 'daytona-vm' || fetched.source === 'github') &&
+        !args?.startLine &&
+        !args?.endLine
+      ) {
+        const lang = detectWsLang(p);
+        files[p] = { path: p, content: fetched.content, language: lang, updatedAt: Date.now() };
+        sendEvent('workspace_file', { action: 'write', path: p, content: fetched.content, language: lang });
+      }
+      return {
+        ok: true,
+        summary: 'Membaca ' + p + ' (' + (fetched.source || 'workspace') + ')',
+        response: {
+          path: p,
+          content: fetched.content,
+          ...(typeof fetched.totalLines === 'number' ? { totalLines: fetched.totalLines } : {}),
+          ...(fetched.truncated ? { truncated: true } : {}),
+          source: fetched.source || 'workspace',
+        },
+      };
     }
 
     if (name === 'workspace_search') {
@@ -783,6 +813,10 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
         }).catch(() => null);
         syncedToVm = Boolean(wr?.ok);
       }
+      if (workspaceState.dirtyPaths instanceof Set) {
+        if (syncedToVm) workspaceState.dirtyPaths.delete(p);
+        else workspaceState.dirtyPaths.add(p);
+      }
       return {
         ok: true,
         summary: "Menulis " + p + " (" + content.split("\n").length + " baris)" + (syncedToVm ? " [VM synced]" : ""),
@@ -806,6 +840,15 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
           ok: false,
           summary: "Patch gagal: " + p,
           response: { error: fetched.error || "File tidak ditemukan." },
+        };
+      }
+      if (fetched.truncated) {
+        return {
+          ok: false,
+          summary: "Patch ditolak (konten terpotong): " + p,
+          response: {
+            error: "Isi file pada snapshot terpotong karena payload besar dan VM/GitHub tidak aktif. Gunakan workspace_write_file untuk menulis ulang utuh atau aktifkan Daytona.",
+          },
         };
       }
       const currentContent = fetched.content;
@@ -843,6 +886,10 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
         }).catch(() => null);
         syncedToVm = Boolean(wr?.ok);
       }
+      if (workspaceState.dirtyPaths instanceof Set) {
+        if (syncedToVm) workspaceState.dirtyPaths.delete(p);
+        else workspaceState.dirtyPaths.add(p);
+      }
       return {
         ok: true,
         summary: "Patch " + p + " sukses" + (syncedToVm ? " [VM synced]" : ""),
@@ -863,6 +910,9 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
         workspaceState.deletedPaths.add(p);
       } else if (Array.isArray(workspaceState.deletedPaths)) {
         if (!workspaceState.deletedPaths.includes(p)) workspaceState.deletedPaths.push(p);
+      }
+      if (workspaceState.dirtyPaths instanceof Set) {
+        workspaceState.dirtyPaths.delete(p);
       }
       if (Array.isArray(workspaceState.vmFileTree)) {
         workspaceState.vmFileTree = workspaceState.vmFileTree.filter((item) => item !== p);
@@ -891,10 +941,27 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
       const keys = Object.keys(files);
       const issues = [];
       const warnings = [];
-      if (keys.length === 0) issues.push('Workspace kosong. Buat src/App.tsx atau index.html.');
+      const deletedSet = workspaceState.deletedPaths instanceof Set ? workspaceState.deletedPaths : new Set();
+      const knownPathSet = new Set([
+        ...keys,
+        ...(Array.isArray(workspaceState.vmFileTree) ? workspaceState.vmFileTree : []),
+        ...(workspaceState.vmBacked && Array.isArray(githubProject?.treePaths) ? githubProject.treePaths : []),
+      ]);
+      for (const dp of deletedSet) knownPathSet.delete(dp);
+
+      if (knownPathSet.size === 0) issues.push('Workspace kosong. Buat src/App.tsx atau index.html.');
       const hasEntry =
-        Boolean(files['src/App.tsx']) || Boolean(files['src/App.jsx']) || Boolean(files['App.tsx']) || Boolean(files['index.html']);
-      if (keys.length > 0 && !hasEntry) issues.push('Entry file tidak ditemukan (butuh src/App.tsx, App.tsx, atau index.html).');
+        knownPathSet.has('src/App.tsx') ||
+        knownPathSet.has('src/App.jsx') ||
+        knownPathSet.has('App.tsx') ||
+        knownPathSet.has('App.jsx') ||
+        knownPathSet.has('src/main.tsx') ||
+        knownPathSet.has('app/page.tsx') ||
+        knownPathSet.has('src/app/page.tsx') ||
+        knownPathSet.has('index.html');
+      if (knownPathSet.size > 0 && !hasEntry && !knownPathSet.has('package.json')) {
+        issues.push('Entry file tidak ditemukan (butuh src/App.tsx, App.tsx, atau index.html).');
+      }
 
       const browserSupportedPkgs = new Set([
         'react',
@@ -906,9 +973,17 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
         'clsx',
         'tailwind-merge',
       ]);
+      const nodeBuiltins = new Set([
+        'assert', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console', 'constants',
+        'crypto', 'dgram', 'diagnostics_channel', 'dns', 'domain', 'events', 'fs', 'fs/promises',
+        'http', 'http2', 'https', 'inspector', 'module', 'net', 'os', 'path', 'perf_hooks',
+        'process', 'punycode', 'querystring', 'readline', 'repl', 'stream', 'string_decoder',
+        'timers', 'tls', 'tty', 'url', 'util', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib',
+      ]);
+      const nonClientFileRegex = /(?:^|\/)(?:vite|tailwind|postcss|next|jest|vitest|eslint)\.config\.(?:js|ts|mjs|cjs)$|^(?:api|server|scripts|companion)\//i;
 
       let declaredPkgDeps = null;
-      if (files['package.json']) {
+      if (files['package.json'] && !isTruncatedWorkspaceFile(files['package.json'])) {
         try {
           const pkgJson = JSON.parse(files['package.json'].content);
           declaredPkgDeps = new Set([
@@ -921,16 +996,18 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
       }
 
       for (const p of keys) {
+        if (isTruncatedWorkspaceFile(files[p])) continue;
         const text = files[p].content;
         if (/\/\/\s*(TODO|FIXME)\b|\/\/\s*\.\.\.\s*(existing|rest|more)/i.test(text)) {
           issues.push(p + ': masih mengandung komentar placeholder (TODO/FIXME/...existing).');
         }
-        if (/\.(tsx|ts|jsx|js)$/.test(p)) {
+        if (/\.(tsx|ts|jsx|js|mjs)$/.test(p)) {
+          const codeNoLineComments = text.replace(/^\s*\/\/.*$/gm, '');
           const relImportRegex = /(?:import|from)\s+['"]((?:\.|@\/)[^'"]+)['"]/g;
           let m;
-          while ((m = relImportRegex.exec(text)) !== null) {
+          while ((m = relImportRegex.exec(codeNoLineComments)) !== null) {
             const req = m[1];
-            if (/\.(css|scss|less|svg|png|jpe?g|json)$/i.test(req)) continue;
+            if (/\.(css|scss|less|svg|png|jpe?g|webp|gif|json|wasm)$/i.test(req)) continue;
             const rawBase = req.startsWith('@/') ? 'src/' + req.slice(2) : normWsPath(p.split('/').slice(0, -1).concat(req).join('/'));
             const parts = [];
             for (const seg of rawBase.split('/')) {
@@ -940,17 +1017,19 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
             }
             const resolvedBase = parts.join('/');
             const exists = [
-              resolvedBase, resolvedBase + '.tsx', resolvedBase + '.ts', resolvedBase + '.jsx', resolvedBase + '.js',
+              resolvedBase, resolvedBase + '.tsx', resolvedBase + '.ts', resolvedBase + '.jsx', resolvedBase + '.js', resolvedBase + '.mjs',
               resolvedBase + '/index.tsx', resolvedBase + '/index.ts', resolvedBase + '/index.jsx', resolvedBase + '/index.js'
-            ].some((c) => Boolean(files[c]));
+            ].some((c) => knownPathSet.has(c));
             if (!exists) issues.push(p + ': import "' + req + '" tidak ditemukan di workspace.');
           }
 
-          const extImportRegex = /(?:import\s+[^'"]*?from|import)\s+['"]([^.'"][^'"]*)['"]/g;
+          if (nonClientFileRegex.test(p)) continue;
+
+          const extImportRegex = /(?:import\s+(?:type\s+)?[^'"]*?from|import)\s+['"]([^.'"][^'"]*)['"]/g;
           let em;
-          while ((em = extImportRegex.exec(text)) !== null) {
+          while ((em = extImportRegex.exec(codeNoLineComments)) !== null) {
             const modName = em[1];
-            if (modName.startsWith('node:') || modName.startsWith('@/')) continue;
+            if (modName.startsWith('node:') || modName.startsWith('@/') || nodeBuiltins.has(modName)) continue;
             const basePkg = modName.startsWith('@')
               ? modName.split('/').slice(0, 2).join('/')
               : modName.split('/')[0];
@@ -1785,8 +1864,9 @@ export async function runResilientGeminiChat({
     vmBacked: Boolean(workspaceSnapshot?.vmBacked || (vmTreeInit && vmTreeInit.length > 0)),
     vmFileTree: vmTreeInit,
     vmTotalFiles: typeof workspaceSnapshot?.vmTotalFiles === 'number' ? workspaceSnapshot.vmTotalFiles : undefined,
-    dirtyPaths: new Set(),
+    dirtyPaths: new Set(Array.isArray(workspaceSnapshot?.dirtyPaths) ? workspaceSnapshot.dirtyPaths : []),
     deletedPaths: new Set(Array.isArray(workspaceSnapshot?.deletedPaths) ? workspaceSnapshot.deletedPaths : []),
+    clarificationEmitted: false,
   };
   const projectSection = buildProjectSystemSection(githubProject);
   const daytonaSkillHint = isEmergentMode && daytonaConfig
@@ -1842,11 +1922,21 @@ export async function runResilientGeminiChat({
         )
         .join('\n');
 
+      const wsPlanCheckpoint =
+        isEmergentMode && workspaceState.plan
+          ? `\n\nPlan Aktif Saat Ini ("${workspaceState.plan.title}", status: ${workspaceState.plan.status}):\n` +
+            workspaceState.plan.tasks.map((t) => `- [${t.status}] ${t.id}: ${t.title}`).join('\n')
+          : '';
+      const wsFilesCheckpoint =
+        isEmergentMode && Object.keys(workspaceState.files).length > 0
+          ? `\n\nFile yang SUDAH ada di workspace (${Object.keys(workspaceState.files).length} file):\n` +
+            Object.keys(workspaceState.files).sort().slice(0, 80).join(', ')
+          : '';
       workingContents.push({
         role: 'model',
         parts: [
           {
-            text: `[Checkpoint State Sebelumnya — JANGAN DIULANG]\nTool yang sudah dieksekusi:\n${toolSummaryLines}${partialThought ? `\n\nRingkasan analisis sebelumnya:\n${partialThought.slice(-1800)}` : ''}`,
+            text: `[Checkpoint State Sebelumnya — JANGAN DIULANG]\nTool yang sudah dieksekusi:\n${toolSummaryLines}${wsPlanCheckpoint}${wsFilesCheckpoint}${partialThought ? `\n\nRingkasan analisis sebelumnya:\n${partialThought.slice(-1800)}` : ''}`,
           },
         ],
       });
@@ -1882,7 +1972,8 @@ export async function runResilientGeminiChat({
   let totalAnswerText = '';
   let toolsHaveBeenUsed = false;
 
-  const MAX_TOOL_ROUNDS = isDeviceMode ? 24 : isEmergentMode ? 16 : hasGitHubTools ? 6 : 1;
+  const MAX_TOOL_ROUNDS = isDeviceMode ? 24 : isEmergentMode ? 28 : hasGitHubTools ? 6 : 1;
+  let hitRoundLimit = false;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const allowToolsThisRound = hasAnyTools && round < MAX_TOOL_ROUNDS - 1;
@@ -2134,6 +2225,13 @@ export async function runResilientGeminiChat({
     }
 
     if (roundOutcome.functionCalls.length === 0 || !allowToolsThisRound) {
+      if (
+        isFinalSynthesisRound &&
+        workspaceState.plan &&
+        workspaceState.plan.tasks.some((t) => t.status === 'pending' || t.status === 'in_progress')
+      ) {
+        hitRoundLimit = true;
+      }
       break;
     }
 
@@ -2141,8 +2239,7 @@ export async function runResilientGeminiChat({
     workingContents.push({ role: 'model', parts: roundOutcome.modelTurnParts });
 
     const collectedFrames = [];
-    const functionResponseParts = await Promise.all(
-      roundOutcome.functionCalls.map(async (fc, idx) => {
+    const executeSingleToolCall = async (fc, idx) => {
         const callId = `tool-${round}-${idx}-${Date.now()}`;
         const isWorkspaceTool =
           typeof fc.name === 'string' &&
@@ -2239,8 +2336,29 @@ export async function runResilientGeminiChat({
             response: toolOutcome.response,
           },
         };
-      })
-    );
+    };
+
+    const hasSequentialStateTools = roundOutcome.functionCalls.some((fc) => {
+      const n = String(fc?.name || '');
+      return (
+        n.startsWith('emergent_') ||
+        n.startsWith('workspace_') ||
+        n.startsWith('sandbox_') ||
+        n.startsWith('device_')
+      );
+    });
+
+    let functionResponseParts;
+    if (hasSequentialStateTools) {
+      functionResponseParts = [];
+      for (let idx = 0; idx < roundOutcome.functionCalls.length; idx++) {
+        functionResponseParts.push(await executeSingleToolCall(roundOutcome.functionCalls[idx], idx));
+      }
+    } else {
+      functionResponseParts = await Promise.all(
+        roundOutcome.functionCalls.map((fc, idx) => executeSingleToolCall(fc, idx))
+      );
+    }
 
     if (isDeviceMode && collectedFrames.length > 0) {
       // Pangkas screenshot lama dari iterasi tool sebelumnya agar token & payload tetap ramping
@@ -2262,37 +2380,58 @@ export async function runResilientGeminiChat({
   }
 
   if (totalAnswerText.trim().length === 0) {
-    sendEvent('error', {
-      status: 502,
-      message: `Respons model kosong setelah menjalankan tools (${lastFinishReason || 'NO_TEXT'}).`,
-    });
-    return;
+    if (workspaceState.clarificationEmitted) {
+      sendEvent('delta', {
+        text: 'Silakan pilih opsi atau isi preferensi Anda pada kartu brief di atas, lalu klik **Bangun Sesuai Pilihan**.',
+      });
+    } else {
+      sendEvent('error', {
+        status: 502,
+        message: `Respons model kosong setelah menjalankan tools (${lastFinishReason || 'NO_TEXT'}).`,
+      });
+      return;
+    }
   }
 
-  if (workspaceState.plan && workspaceState.planTouchedThisTurn) {
+  if (workspaceState.plan && workspaceState.planTouchedThisTurn && !workspaceState.clarificationEmitted) {
     const rawTasks = Array.isArray(workspaceState.plan.tasks) ? workspaceState.plan.tasks : [];
     const hasFailed =
       workspaceState.plan.status === 'error' || rawTasks.some((t) => t.status === 'failed');
-    const needsFinalize =
-      workspaceState.plan.status !== (hasFailed ? 'error' : 'ready') ||
-      rawTasks.some((t) => t.status === 'in_progress' || (!hasFailed && t.status === 'pending'));
+    const hasUnfinished = rawTasks.some(
+      (t) => t.status === 'in_progress' || t.status === 'pending'
+    );
 
-    if (needsFinalize) {
-      const finalizedTasks = rawTasks.map((t) => {
-        if (hasFailed) {
-          return t.status === 'in_progress' ? { ...t, status: 'failed' } : t;
-        }
-        return t.status === 'completed' || t.status === 'failed'
-          ? t
-          : { ...t, status: 'completed' };
-      });
-      workspaceState.plan = {
-        ...workspaceState.plan,
-        tasks: finalizedTasks,
-        status: hasFailed ? 'error' : 'ready',
-        updatedAt: Date.now(),
-      };
-      sendEvent('workspace_plan', { plan: workspaceState.plan });
+    if (hitRoundLimit && hasUnfinished && !hasFailed) {
+      if (workspaceState.plan.status !== 'building') {
+        workspaceState.plan = {
+          ...workspaceState.plan,
+          status: 'building',
+          updatedAt: Date.now(),
+        };
+        sendEvent('workspace_plan', { plan: workspaceState.plan });
+      }
+    } else {
+      const needsFinalize =
+        workspaceState.plan.status !== (hasFailed ? 'error' : 'ready') ||
+        rawTasks.some((t) => t.status === 'in_progress' || (!hasFailed && t.status === 'pending'));
+
+      if (needsFinalize) {
+        const finalizedTasks = rawTasks.map((t) => {
+          if (hasFailed) {
+            return t.status === 'in_progress' ? { ...t, status: 'failed' } : t;
+          }
+          return t.status === 'completed' || t.status === 'failed'
+            ? t
+            : { ...t, status: 'completed' };
+        });
+        workspaceState.plan = {
+          ...workspaceState.plan,
+          tasks: finalizedTasks,
+          status: hasFailed ? 'error' : 'ready',
+          updatedAt: Date.now(),
+        };
+        sendEvent('workspace_plan', { plan: workspaceState.plan });
+      }
     }
   }
 
