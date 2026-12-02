@@ -485,6 +485,8 @@ export default function App() {
                         thought: current.thought || m.thought,
                         toolEvents: current.toolEvents,
                         statusText: undefined,
+                        ...(current.clarification ? { clarification: current.clarification } : {}),
+                        ...(current.plan ? { plan: current.plan } : {}),
                         usage: current.usage ?? m.usage,
                         metrics: current.thinkingDurationMs
                           ? { ...m.metrics, thinkingDurationMs: current.thinkingDurationMs }
@@ -753,6 +755,7 @@ export default function App() {
         usage: accUsage,
         grounding: accGrounding,
         clarification: accClarification,
+        plan: accPlan,
         deviceApproval: accDeviceApproval,
       };
       setStreamState(initialStream);
@@ -774,6 +777,7 @@ export default function App() {
           thinkingDurationMs,
           usage: accUsage,
           clarification: accClarification,
+          plan: accPlan,
           deviceApproval: accDeviceApproval,
         };
         setStreamState(snapshot);
@@ -1065,6 +1069,8 @@ export default function App() {
               commitStreamSnapshot();
             },
             onWorkspacePlan: (plan: EmergentPlan) => {
+              accPlan = plan;
+              commitStreamSnapshot();
               setConversations((prev) =>
                 prev.map((conv) =>
                   conv.id !== convId
@@ -1321,6 +1327,7 @@ export default function App() {
                                 thought: accThought || undefined,
                                 toolEvents: accTools.length > 0 ? accTools : undefined,
                                 ...(accClarification ? { clarification: accClarification } : {}),
+                                ...(accPlan ? { plan: accPlan } : {}),
                                 statusText: undefined,
                                 usage: accUsage,
                                 isStreaming: false,
