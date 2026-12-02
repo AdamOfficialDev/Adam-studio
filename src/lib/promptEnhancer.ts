@@ -17,7 +17,7 @@ export interface EnhancePromptResult {
 function readStoredApiKey(): string | undefined {
   if (typeof window === 'undefined') return undefined;
   try {
-    const settingsRaw = window.localStorage.getItem('adam_studio_settings');
+    const settingsRaw = window.localStorage.getItem('hydrogen-chat-settings-v3') || window.localStorage.getItem('adam_studio_settings');
     if (settingsRaw) {
       const parsed = JSON.parse(settingsRaw) as Record<string, unknown>;
       if (typeof parsed?.apiKey === 'string' && parsed.apiKey.trim()) {

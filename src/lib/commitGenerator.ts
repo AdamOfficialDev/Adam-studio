@@ -29,7 +29,7 @@ const CODE_FENCE = String.fromCharCode(96).repeat(3);
 function readStoredSettings(): { apiKey?: string; model?: string; demoMode?: boolean } {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem('adam_studio_settings');
+    const raw = window.localStorage.getItem('hydrogen-chat-settings-v3') || window.localStorage.getItem('adam_studio_settings');
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       return {

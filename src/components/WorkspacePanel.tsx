@@ -189,6 +189,18 @@ function loadPersistedCmdHistory(scopeId: string): string[] {
   }
 }
 
+function ElapsedDuration({ startAt }: { startAt: number | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!startAt) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 200);
+    return () => window.clearInterval(id);
+  }, [startAt]);
+  if (!startAt) return null;
+  return <>{formatDurationMs(Math.max(0, now - startAt))}</>;
+}
+
 interface WorkspacePanelProps {
   isOpen?: boolean;
   workspace: VirtualWorkspace;
@@ -383,16 +395,10 @@ export const WorkspacePanel = memo(function WorkspacePanel({
   useEffect(() => {
     if (!runningCmd && !deployingDaytona) {
       setCmdStartedAt(null);
-      setElapsedMs(0);
       return;
     }
-    const start = cmdStartedAt ?? Date.now();
-    if (!cmdStartedAt) setCmdStartedAt(start);
-    const id = window.setInterval(() => {
-      setElapsedMs(Date.now() - start);
-    }, 100);
-    return () => window.clearInterval(id);
-  }, [runningCmd, deployingDaytona, cmdStartedAt]);
+    setCmdStartedAt((prev) => prev ?? Date.now());
+  }, [runningCmd, deployingDaytona]);
 
   useEffect(() => {
     const initialSnap = new Map<string, string>();
@@ -811,6 +817,8 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         dirtyFiles.push({ path: f.path, content: f.content });
       }
     }
+    const pendingDeleted =
+      isVmBacked && Array.isArray(workspace.deletedPaths) ? workspace.deletedPaths : [];
 
     const liveEntryId = `stream-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setTerminalEntries((prev) => [
@@ -848,6 +856,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
           projectId: workspaceScopeId,
           command: cmd,
           files: dirtyFiles.length > 0 ? dirtyFiles : undefined,
+          deletedPaths: pendingDeleted.length > 0 ? pendingDeleted : undefined,
           knownPaths: filePaths,
           isVmBacked,
           syncBack: true,
@@ -922,10 +931,14 @@ export const WorkspacePanel = memo(function WorkspacePanel({
       }
 
       const durationMs = performance.now() - startedAt;
-      if (dirtyFiles.length > 0 && res.ok) {
+      if ((dirtyFiles.length > 0 || pendingDeleted.length > 0) && res.ok) {
         const nextSnap = new Map(lastSyncedSnapshotRef.current);
         for (const f of dirtyFiles) nextSnap.set(f.path, f.content);
+        for (const dp of pendingDeleted) nextSnap.delete(dp);
         lastSyncedSnapshotRef.current = nextSnap;
+        if (pendingDeleted.length > 0) {
+          onUpdateSandbox?.({ sandboxId: workspace.daytonaSandboxId, clearDeleted: true });
+        }
       }
 
       if (
@@ -1131,6 +1144,30 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         .then((data) => {
           if (data.ok) {
             lastSyncedSnapshotRef.current.set(trimmed, '');
+          }
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleDeleteWorkspaceFile = (targetPath: string) => {
+    onDeleteFile(targetPath);
+    lastSyncedSnapshotRef.current.delete(targetPath);
+    if (effectiveSandboxId) {
+      void fetch('/api/sandbox', {
+        method: 'POST',
+        headers: sandboxHeaders(),
+        body: JSON.stringify({
+          action: 'delete-file',
+          sandboxId: effectiveSandboxId,
+          projectId: workspaceScopeId,
+          path: targetPath,
+        }),
+      })
+        .then((res) => safeParseSandboxJson(res))
+        .then((data) => {
+          if (data.ok) {
+            onUpdateSandbox?.({ sandboxId: effectiveSandboxId, clearDeleted: true });
           }
         })
         .catch(() => {});
@@ -1728,7 +1765,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onDeleteFile(p)}
+                          onClick={() => handleDeleteWorkspaceFile(p)}
                           className="hidden shrink-0 rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:inline-flex"
                           title="Hapus file"
                         >
@@ -1818,11 +1855,16 @@ export const WorkspacePanel = memo(function WorkspacePanel({
                     )}
                   />
                   <span>
-                    {runningCmd || deployingDaytona
-                      ? `RUNNING ${formatDurationMs(elapsedMs)}`
-                      : workspace.daytonaSandboxId
-                        ? 'DAYTONA LIVE'
-                        : 'STANDBY'}
+                    {runningCmd || deployingDaytona ? (
+                      <span className="inline-flex items-center gap-1">
+                        <span>RUNNING</span>
+                        <ElapsedDuration startAt={cmdStartedAt} />
+                      </span>
+                    ) : workspace.daytonaSandboxId ? (
+                      'DAYTONA LIVE'
+                    ) : (
+                      'STANDBY'
+                    )}
                   </span>
                 </div>
 
@@ -2188,7 +2230,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
                         : `Menjalankan: ${runningCmdLabel || 'command'}...`}
                     </span>
                     <span className="ml-auto shrink-0 text-[10px] text-amber-300/80">
-                      {formatDurationMs(elapsedMs)}
+                      <ElapsedDuration startAt={cmdStartedAt} />
                     </span>
                   </div>
                 )}
@@ -2285,7 +2327,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
                   {runningCmd ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span className="hidden sm:inline">{formatDurationMs(elapsedMs)}</span>
+                      <span className="hidden sm:inline"><ElapsedDuration startAt={cmdStartedAt} /></span>
                     </>
                   ) : (
                     <span>Run</span>

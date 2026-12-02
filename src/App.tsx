@@ -1430,8 +1430,11 @@ export default function App() {
   );
 
   const handleSend = useCallback(
-    (text: string, attachments: Attachment[]) => {
+    (text: string, attachments: Attachment[], builderModeOverride?: BuilderMode) => {
       if (isStreamingActive) return;
+      const effectiveBuilderMode =
+        builderModeOverride ||
+        (activeConversation ? activeConversation.builderMode || 'chat' : draftBuilderMode);
 
       const currentVisualTarget = visualTarget;
       setVisualTarget(null);
@@ -1462,7 +1465,7 @@ export default function App() {
           id: newId,
           title,
           model: currentModelId,
-          builderMode: draftBuilderMode,
+          builderMode: effectiveBuilderMode,
           messages: [userMessage, assistantPlaceholder],
           createdAt: Date.now(),
           updatedAt: Date.now(),
@@ -1479,7 +1482,7 @@ export default function App() {
           undefined,
           undefined,
           undefined,
-          draftBuilderMode,
+          effectiveBuilderMode,
           undefined
         );
       } else {
@@ -1501,6 +1504,7 @@ export default function App() {
               ? conv
               : {
                   ...conv,
+                  ...(builderModeOverride ? { builderMode: builderModeOverride } : {}),
                   compactedContext: nextCompacted,
                   updatedAt: Date.now(),
                   messages: [...conv.messages, userMessage, assistantPlaceholder],
@@ -1516,7 +1520,7 @@ export default function App() {
           nextCompacted,
           activeConversation.githubProject,
           undefined,
-          activeConversation.builderMode || 'chat',
+          effectiveBuilderMode,
           activeConversation.workspace,
           activeConversation.contextConfig
         );
@@ -1685,10 +1689,35 @@ export default function App() {
       if (idx === -1) return;
 
       const forkedId = generateId();
+      const clonedWorkspace: VirtualWorkspace | undefined = activeConversation.workspace
+        ? {
+            ...activeConversation.workspace,
+            projectId: generateId(),
+            files: { ...activeConversation.workspace.files },
+            plan: activeConversation.workspace.plan
+              ? {
+                  ...activeConversation.workspace.plan,
+                  tasks: activeConversation.workspace.plan.tasks.map((t) => ({ ...t })),
+                }
+              : undefined,
+            daytonaSandboxId: undefined,
+            daytonaPreviewUrl: undefined,
+            daytonaPreviewToken: undefined,
+            ...(activeConversation.workspace.vmFileTree
+              ? { vmFileTree: [...activeConversation.workspace.vmFileTree] }
+              : {}),
+            ...(activeConversation.workspace.deletedPaths
+              ? { deletedPaths: [...activeConversation.workspace.deletedPaths] }
+              : {}),
+            updatedAt: Date.now(),
+          }
+        : undefined;
       const forkedConv: Conversation = {
         id: forkedId,
         title: `Branch: ${activeConversation.title}`.slice(0, 52),
         model: activeConversation.model,
+        builderMode: activeConversation.builderMode,
+        workspace: clonedWorkspace,
         sessionSystemInstruction: activeConversation.sessionSystemInstruction,
         githubProject: activeConversation.githubProject,
         compactedContext: activeConversation.compactedContext,
@@ -2284,6 +2313,7 @@ export default function App() {
                       onSubmitClarification={handleSubmitClarification}
                         convId={activeConversation.id}
                         workspaceFileCount={
+                          activeConversation.workspace?.vmTotalFiles ??
                           Object.keys(activeConversation.workspace?.files || {}).length
                         }
                         onOpenWorkspace={() => {
@@ -2324,6 +2354,7 @@ export default function App() {
             builderMode={activeConversation ? activeConversation.builderMode || 'chat' : draftBuilderMode}
             onToggleBuilderMode={handleSelectBuilderMode}
             workspaceFileCount={
+              activeConversation?.workspace?.vmTotalFiles ??
               Object.keys(activeConversation?.workspace?.files || {}).length
             }
             onOpenWorkspace={() => {
@@ -2457,23 +2488,14 @@ export default function App() {
             )
           }
           onAutoFixError={(errorMsg) => {
-            const forceEmergentFix = activeConversation.builderMode !== 'emergent';
-            if (forceEmergentFix) {
-              setConversations((prev) =>
-                prev.map((c) =>
-                  c.id === activeConversation.id
-                    ? { ...c, builderMode: 'emergent', updatedAt: Date.now() }
-                    : c
-                )
-              );
-            }
             handleSend(
               `Live Preview / Terminal mengalami error berikut. Periksa file workspace terkait, perbaiki bug atau package.json-nya, jalankan workspace_verify_project, dan bila Daytona aktif nyalakan ulang via sandbox_start_preview:\n\n\`\`\`\n${errorMsg}\n\`\`\``,
-              []
+              [],
+              'emergent'
             );
           }}
           onClose={() => setWorkspaceOpen(false)}
-         activeModel={selectedModel} geminiApiKey={settings.apiKey} demoMode={Boolean(settings.demoMode)}/>
+         activeModel={currentModelId} geminiApiKey={settings.apiKey} demoMode={Boolean(settings.demoMode)}/>
         )}
       {activeArtifact && !workspaceOpen && !devicePanelOpen && (
               <>

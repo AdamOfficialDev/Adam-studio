@@ -182,40 +182,84 @@ export function compileWorkspaceToHtml(workspace: VirtualWorkspace): {
     .join('\n\n');
 
   if (!hasReactModules) {
+    const htmlErrorBridge =
+      '<script>(function(){function s(e){var m=e&&(e.stack||e.message)?String(e.stack||e.message):String(e);try{window.parent.postMessage({type:"adam-build-error",error:m},"*")}catch(_){}}window.addEventListener("error",function(ev){s(ev.error||ev.message||"Runtime error")});window.addEventListener("unhandledrejection",function(ev){s(ev.reason||"Unhandled promise rejection")});window.addEventListener("DOMContentLoaded",function(){try{window.parent.postMessage({type:"adam-build-ok"},"*")}catch(_){}})})();<\/script>';
+    const escapeInlineScript = (code: string) => code.replace(/<\/script/gi, '<\\/script');
+
     const htmlKey = files['index.html']
       ? 'index.html'
       : filePaths.find((p) => p.toLowerCase().endsWith('.html'));
     const htmlFile = htmlKey ? files[htmlKey] : null;
     const jsFiles = filePaths.filter((p) => /\.(js|mjs)$/i.test(p));
-    const combinedJs = jsFiles.map((p) => '// ' + p + '\n' + files[p].content).join('\n\n');
 
     if (htmlFile) {
       let doc = htmlFile.content;
+      const inlinedCss = new Set<string>();
+      const inlinedJs = new Set<string>();
+
       doc = doc.replace(/<link[^>]+href=["']\.?\/?([^"']+\.css)["'][^>]*>/gi, (m, href) => {
         const clean = normalizeWorkspacePath(href);
-        return files[clean] ? '<style>\n' + files[clean].content + '\n</style>' : m;
+        if (!files[clean]) return m;
+        inlinedCss.add(clean);
+        return '<style>\n' + files[clean].content + '\n</style>';
       });
       doc = doc.replace(/<script[^>]+src=["']\.?\/?([^"']+\.m?js)["'][^>]*><\/script>/gi, (m, src) => {
         const clean = normalizeWorkspacePath(src);
-        return files[clean] ? '<script>\n' + files[clean].content + '\n<\/script>' : m;
+        if (!files[clean]) return m;
+        inlinedJs.add(clean);
+        const isMod = /\btype=["']module["']/i.test(m) || clean.toLowerCase().endsWith('.mjs');
+        return (
+          '<script' +
+          (isMod ? ' type="module"' : '') +
+          '>\n' +
+          escapeInlineScript(files[clean].content) +
+          '\n<\/script>'
+        );
       });
-      if (combinedCss && !doc.includes('<style>')) {
-        doc = doc.replace(/<\/head>/i, '<style>\n' + combinedCss + '\n</style>\n</head>');
+
+      const remainingCss = cssFiles
+        .filter((p) => !inlinedCss.has(p))
+        .map((p) => '/* ' + p + ' */\n' + files[p].content)
+        .join('\n\n');
+      const remainingJs = jsFiles
+        .filter((p) => !inlinedJs.has(p))
+        .map((p) => '// ' + p + '\n' + escapeInlineScript(files[p].content))
+        .join('\n\n');
+
+      if (/<head[^>]*>/i.test(doc)) {
+        doc = doc.replace(/<head([^>]*)>/i, '<head$1>\n' + htmlErrorBridge);
+      } else {
+        doc = htmlErrorBridge + '\n' + doc;
       }
-      if (combinedJs && !doc.includes('<script>')) {
-        doc = doc.replace(/<\/body>/i, '<script>\n' + combinedJs + '\n</script>\n</body>');
+
+      if (remainingCss) {
+        const styleBlock = '<style>\n' + remainingCss + '\n</style>';
+        doc = /<\/head>/i.test(doc)
+          ? doc.replace(/<\/head>/i, styleBlock + '\n</head>')
+          : styleBlock + '\n' + doc;
+      }
+      if (remainingJs) {
+        const scriptBlock = '<script>\n' + remainingJs + '\n<\/script>';
+        doc = /<\/body>/i.test(doc)
+          ? doc.replace(/<\/body>/i, scriptBlock + '\n</body>')
+          : doc + '\n' + scriptBlock;
       }
       return { html: doc, mode: 'html' };
     }
+
+    const combinedJs = jsFiles
+      .map((p) => '// ' + p + '\n' + escapeInlineScript(files[p].content))
+      .join('\n\n');
 
     return {
       mode: 'html',
       html: [
         '<!doctype html><html lang="id"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+        htmlErrorBridge,
         '<script src="https://cdn.tailwindcss.com"></script>',
         '<style>' + combinedCss + '</style></head>',
         '<body class="bg-zinc-950 text-zinc-100"><div id="app"></div>',
-        '<script>' + combinedJs + '</script></body></html>',
+        '<script>' + combinedJs + '<\/script></body></html>',
       ].join('\n'),
     };
   }
@@ -542,13 +586,23 @@ export function scaffoldRunnableProjectFiles(
       'react-dom': '^18.3.1',
       'lucide-react': REACT18_COMPAT_VERSIONS['lucide-react'],
     };
+    const nodeBuiltins = new Set([
+      'assert', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console', 'constants',
+      'crypto', 'dgram', 'diagnostics_channel', 'dns', 'domain', 'events', 'fs', 'fs/promises',
+      'http', 'http2', 'https', 'inspector', 'module', 'net', 'os', 'path', 'perf_hooks',
+      'process', 'punycode', 'querystring', 'readline', 'repl', 'stream', 'string_decoder',
+      'timers', 'tls', 'tty', 'url', 'util', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib',
+    ]);
+    const nonClientRegex = /(?:^|\/)(?:vite|tailwind|postcss|next|jest|vitest|eslint)\.config\.(?:js|ts|mjs|cjs)$|^(?:api|server|scripts|companion)\//i;
     const pkgRegex = /(?:import|from)\s+['"]((?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*)(?:\/[^'"]*)?['"]/gi;
     for (const f of Object.values(rawFiles)) {
-      if (!/\.(tsx|ts|jsx|js|mjs)$/i.test(f.path)) continue;
+      if (!/\.(tsx|ts|jsx|js|mjs)$/i.test(f.path) || nonClientRegex.test(f.path)) continue;
+      pkgRegex.lastIndex = 0;
+      const codeNoLineComments = f.content.replace(/^\s*\/\/.*$/gm, '');
       let m: RegExpExecArray | null;
-      while ((m = pkgRegex.exec(f.content)) !== null) {
+      while ((m = pkgRegex.exec(codeNoLineComments)) !== null) {
         const pkg = m[1];
-        if (pkg.startsWith('node:') || pkg.startsWith('@/')) continue;
+        if (pkg.startsWith('node:') || pkg.startsWith('@/') || nodeBuiltins.has(pkg)) continue;
         if (!detectedDeps[pkg] && pkg !== 'react' && pkg !== 'react-dom') {
           detectedDeps[pkg] = REACT18_COMPAT_VERSIONS[pkg] || 'latest';
         }
@@ -622,7 +676,8 @@ export function scaffoldRunnableProjectFiles(
 
     const mainCssKey = keys.find((k) => k === 'src/index.css' || k === 'src/styles.css') || 'src/index.css';
     const existingCss = resultMap.get(mainCssKey) || '';
-    if (!existingCss.includes('@tailwind base')) {
+    const usesTailwindV4 = /@import\s+["']tailwindcss(?:\/[^"']*)?["']/.test(existingCss);
+    if (!existingCss.includes('@tailwind base') && !usesTailwindV4) {
       resultMap.set(
         mainCssKey,
         "@tailwind base;\n@tailwind components;\n@tailwind utilities;\n\n" + existingCss

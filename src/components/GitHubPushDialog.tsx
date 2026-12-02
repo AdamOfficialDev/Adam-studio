@@ -103,7 +103,7 @@ function parseRepoInput(raw: string): { owner: string; repo: string } | null {
 function readActiveModelFromStorage(): string {
   if (typeof window === 'undefined') return 'gemini-3.8-flash';
   try {
-    const raw = window.localStorage.getItem('adam_studio_settings');
+    const raw = window.localStorage.getItem('hydrogen-chat-settings-v3') || window.localStorage.getItem('adam_studio_settings');
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (typeof parsed?.defaultModel === 'string' && parsed.defaultModel.trim()) {

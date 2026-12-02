@@ -1676,6 +1676,18 @@ export async function handleDaytonaAction({ action, body = {}, apiKey, apiUrl, g
     return { status: 200, payload: out };
   }
 
+  if (action === 'delete-file') {
+    const out = await deleteDaytonaFile({
+      sandboxId: safeBody?.sandboxId,
+      filePath: body?.path,
+      projectId: body?.projectId,
+      apiKey: cfg.apiKey,
+      apiUrl: cfg.apiUrl,
+      signal,
+    });
+    return { status: 200, payload: out };
+  }
+
   if (action === 'list-tree') {
     const out = await listDaytonaTree({
       sandboxId: safeBody?.sandboxId,
@@ -1774,12 +1786,20 @@ export async function handleDaytonaExecStream({
     signal,
   });
 
-  if (Array.isArray(body?.files) && body.files.length > 0) {
-    sendEvent('status', { message: `Menyinkronkan ${body.files.length} file ke Daytona VM...` });
+  const hasSyncFiles = Array.isArray(body?.files) && body.files.length > 0;
+  const hasDeletedPaths = Array.isArray(body?.deletedPaths) && body.deletedPaths.length > 0;
+  if (hasSyncFiles || hasDeletedPaths) {
+    sendEvent('status', {
+      message: hasSyncFiles
+        ? `Menyinkronkan ${body.files.length} file ke Daytona VM...`
+        : `Menghapus ${body.deletedPaths.length} file di Daytona VM...`,
+    });
     const synced = await syncFilesToDaytona({
       sandboxId: sb.id,
       toolboxBaseUrl: lastToolbox,
-      files: body.files,
+      files: hasSyncFiles ? body.files : [],
+      deletedPaths: hasDeletedPaths ? body.deletedPaths : [],
+      allowEmpty: hasDeletedPaths,
       appDir: '$HOME/adam-app',
       cleanSrc: false,
       projectId: body?.projectId,
