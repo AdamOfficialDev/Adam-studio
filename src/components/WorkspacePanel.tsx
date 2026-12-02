@@ -325,7 +325,6 @@ export const WorkspacePanel = memo(function WorkspacePanel({
   const [runningCmd, setRunningCmd] = useState(false);
   const [runningCmdLabel, setRunningCmdLabel] = useState<string>('');
   const [cmdStartedAt, setCmdStartedAt] = useState<number | null>(null);
-  const [elapsedMs, setElapsedMs] = useState(0);
   const [terminalCmd, setTerminalCmd] = useState('');
   const [terminalEntries, setTerminalEntries] = useState<TerminalEntry[]>(() =>
     loadPersistedTerminalEntries(workspaceScopeId)
