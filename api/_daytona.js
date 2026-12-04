@@ -848,6 +848,7 @@ export async function searchDaytonaFiles({
   pattern,
   dir = '',
   isRegex = false,
+  offset = 0,
   maxMatches = 80,
   apiKey,
   apiUrl,
@@ -856,22 +857,34 @@ export async function searchDaytonaFiles({
   const sb = await ensureDaytonaSandbox({ sandboxId, apiKey, apiUrl, signal });
   const cleanDir = String(dir || '').replace(/^\/+|\/+$/g, '');
   const limitVal = Math.min(200, Math.max(1, Number(maxMatches) || 80));
+  const offsetVal = Math.max(0, Number(offset) || 0);
   const script = String.raw`
 const fs = require('fs'), path = require('path');
 const root = process.cwd();
-const ignoreDir = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.vercel', 'coverage', '.turbo']);
-const ignoreExt = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|wav|exe|dll|so|dylib|lock)$/i;
+const ignoreDir = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.vercel', 'coverage', '.turbo', '.gradle']);
+const ignoreExt = /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|wav|exe|dll|so|dylib|lock|jar|apk|aab|class|dex)$/i;
 const pat = ${JSON.stringify(String(pattern || ""))};
 const isRe = ${Boolean(isRegex)};
 const subDir = ${JSON.stringify(cleanDir)};
 const limit = ${limitVal};
-const re = isRe ? new RegExp(pat, 'i') : null;
+const offset = ${offsetVal};
+let re = null;
+if (isRe) {
+  try {
+    re = new RegExp(pat, 'i');
+  } catch (e) {
+    console.log(JSON.stringify({ ok: false, error: 'Regex tidak valid: ' + (e && e.message ? e.message : String(e)) }));
+    process.exit(0);
+  }
+}
 const q = pat.toLowerCase();
-const matches = []; let filesScanned = 0;
+const matches = [];
+const fileCounts = Object.create(null);
+let filesScanned = 0;
+let totalMatches = 0;
 function walk(d) {
-  if (matches.length >= limit || !fs.existsSync(d)) return;
+  if (!fs.existsSync(d)) return;
   for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
-    if (matches.length >= limit) break;
     if (ent.isDirectory()) { if (!ignoreDir.has(ent.name)) walk(path.join(d, ent.name)); }
     else if (ent.isFile()) {
       if (ignoreExt.test(ent.name)) continue;
@@ -886,15 +899,39 @@ function walk(d) {
         const line = lines[i];
         const hit = re ? re.test(line) : line.toLowerCase().includes(q);
         if (hit) {
-          matches.push({ path: rel, line: i + 1, text: line.trim().slice(0, 220) });
-          if (matches.length >= limit) break;
+          fileCounts[rel] = (fileCounts[rel] || 0) + 1;
+          if (totalMatches >= offset && matches.length < limit) {
+            matches.push({ path: rel, line: i + 1, text: line.trim().slice(0, 220) });
+          }
+          totalMatches++;
         }
       }
     }
   }
 }
-walk(subDir ? path.resolve(root, subDir) : root);
-console.log(JSON.stringify({ ok: true, filesScanned, matchCount: matches.length, matches }));
+const targetDir = subDir ? path.resolve(root, subDir) : root;
+if (!targetDir.startsWith(root)) {
+  console.log(JSON.stringify({ ok: false, error: 'Subfolder di luar root proyek.' }));
+  process.exit(0);
+}
+walk(targetDir);
+const topFiles = Object.entries(fileCounts)
+  .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  .slice(0, 25)
+  .map(([p, count]) => ({ path: p, count }));
+const truncated = totalMatches > offset + matches.length;
+console.log(JSON.stringify({
+  ok: true,
+  filesScanned,
+  matchCount: matches.length,
+  totalMatches,
+  filesWithMatches: Object.keys(fileCounts).length,
+  offset,
+  truncated,
+  ...(truncated ? { nextOffset: offset + matches.length } : {}),
+  topFiles,
+  matches,
+}));
 `.trim();
 
   const res = await execDaytonaCommand({
@@ -970,14 +1007,14 @@ export async function cloneGitHubIntoDaytona({
   const extractScript = [
     "const fs=require('fs'),path=require('path');",
     "const root=process.cwd();",
-    "const ignoreDir=new Set(['node_modules','.git','dist','build','.next','.vercel','coverage','.turbo']);",
-    "const ignoreExt=/\\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|wav|exe|dll|so|dylib|lock)$/i;",
+    "const ignoreDir=new Set(['node_modules','.git','dist','build','.next','.vercel','coverage','.turbo','.gradle']);",
+    "const ignoreExt=/\\.(png|jpe?g|gif|webp|ico|woff2?|ttf|eot|pdf|zip|gz|tar|mp4|webm|mp3|wav|exe|dll|so|dylib|lock|jar|apk|aab|class|dex)$/i;",
     "const ignoreFile=new Set(['package-lock.json','pnpm-lock.yaml','yarn.lock','bun.lockb','.adam-project-id','.adam-pkg-hash']);",
     "const allPaths=[];const textCandidates=[];",
     "function walk(dir){for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(ent.isDirectory()){if(!ignoreDir.has(ent.name))walk(path.join(dir,ent.name));}else if(ent.isFile()){if(ent.name==='.adam-project-id'||ent.name==='.adam-pkg-hash')continue;const fp=path.join(dir,ent.name);const rel=path.relative(root,fp).replace(/\\\\/g,'/');allPaths.push(rel);if(ignoreFile.has(ent.name)||ignoreExt.test(ent.name))continue;const st=fs.statSync(fp);if(st.size<=180000)textCandidates.push(rel);}}}",
     "walk(root);",
     "allPaths.sort((a,b)=>a.localeCompare(b));",
-    "const prio=/^(package\\.json|README\\.md|tsconfig|vite\\.config|next\\.config|index\\.html|src\\/App\\.|src\\/main\\.|src\\/index\\.|app\\/)/i;",
+    "const prio=/^(package\\.json|README\\.md|tsconfig|vite\\.config|next\\.config|index\\.html|build\\.gradle(\\.kts)?|settings\\.gradle(\\.kts)?|Cargo\\.toml|go\\.mod|pyproject\\.toml|requirements\\.txt|src\\/App\\.|src\\/main\\.|src\\/index\\.|app\\/src\\/main\\/.*\\.(kt|java)|app\\/build\\.gradle|src\\/.*\\.(tsx?|jsx?|py|go|rs|kt|java)$|app\\/)/i;",
     "textCandidates.sort((a,b)=>((prio.test(a)?0:1)-(prio.test(b)?0:1))||a.localeCompare(b));",
     `const eager=${eagerLimit};`,
     "const out=textCandidates.slice(0,eager).map(p=>({path:p,content:fs.readFileSync(path.join(root,p),'utf8')}));",

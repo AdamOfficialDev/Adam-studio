@@ -32,7 +32,8 @@ const EMERGENT_AGENT_SKILL = [
   '1. PLANNING: Di awal pembangunan/perubahan kode, WAJIB panggil `emergent_set_plan` dengan judul proyek, ringkasan arsitektur, stack, dan 3-6 task konkret.',
   '2. INSPECT & PROYEK BESAR (VM-BACKED):',
   '   - Pada proyek besar / repo GitHub yang di-clone ke Daytona, editor UI hanya memuat 40 file prioritas awal sementara SELURUH proyek ada di Daytona VM / `vmFileTree`.',
-  '   - JANGAN pernah berasumsi proyek hanya punya 40 file! Selalu panggil `workspace_list_files`, `workspace_search`, dan `workspace_read_file` untuk menelusuri & membaca file apa pun (file ke-41 dst. otomatis diambil utuh dari Daytona VM atau GitHub).',
+  '   - JANGAN pernah berasumsi proyek hanya punya 40 file! Gunakan `workspace_list_files` (1x di awal atau dengan filter `dir`/`query`) untuk memetakan struktur proyek, lalu gunakan `workspace_search` dan `workspace_read_file` secara TERARAH pada file/folder target.',
+  '   - EFISIENSI PENCARIAN: Jangan jalankan `workspace_search` dengan regex generik lebar (seperti `val |fun ` atau `data class `) ke seluruh repo berulang kali. Selalu persempit dengan parameter `dir` atau cari nama simbol spesifik. Jika hasil `workspace_search` mengembalikan `truncated: true`, periksa ringkasan `topFiles` atau lanjutkan membaca file target dengan `workspace_read_file` — jangan mengulang search dengan query identik.',
   '   - Jika GitHub repo terhubung dan belum di-clone ke Daytona VM, panggil `sandbox_clone_github`.',
   '3. BUILD MODULAR: Buat & edit file lewat `workspace_write_file` atau `workspace_patch_file` (perubahan otomatis disinkronkan per-file ke Daytona VM tanpa menghapus file repo lainnya).',
   '   - Untuk app React baru dari nol (tanpa package.json / tanpa Daytona): gunakan entry src/App.tsx + komponen di src/components/... dengan React, Tailwind CSS, dan lucide-react agar jalan di Browser Preview.',
@@ -436,13 +437,14 @@ const WORKSPACE_TOOL_DECLARATIONS = [
   },
   {
     name: 'workspace_search',
-    description: 'Mencari teks atau pola regex di seluruh file proyek (termasuk proyek besar ribuan file di Daytona VM).',
+    description: 'Mencari teks atau pola regex di seluruh file proyek (termasuk proyek besar ribuan file di Daytona VM). Mengembalikan daftar match, ringkasan topFiles, dan flag truncated jika hasil melebihi batas.',
     parameters: {
       type: 'OBJECT',
       properties: {
         pattern: { type: 'STRING', description: 'Teks atau regex yang dicari' },
-        dir: { type: 'STRING', description: 'Subfolder opsional (misal src/components)' },
+        dir: { type: 'STRING', description: 'Subfolder opsional (misal src/components atau app/src/main)' },
         isRegex: { type: 'BOOLEAN', description: 'True jika pattern berupa regex' },
+        offset: { type: 'INTEGER', description: 'Offset hasil opsional untuk paging jika truncated: true (default 0)' },
       },
       required: ['pattern'],
     },
@@ -749,39 +751,84 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
     if (name === 'workspace_search') {
       const pattern = String(args?.pattern || '').trim();
       if (!pattern) return { ok: false, summary: 'Pattern kosong', response: { error: 'pattern wajib diisi' } };
+      const cleanDir = normWsPath(args?.dir || args?.directory || '');
+      const offsetVal = Math.max(0, Number(args?.offset) || 0);
       if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
         const sRes = await searchDaytonaFiles({
           sandboxId: workspaceState.daytonaSandboxId,
           pattern,
-          dir: args?.dir,
+          dir: cleanDir,
           isRegex: Boolean(args?.isRegex),
+          offset: offsetVal,
           apiKey: daytonaConfig.apiKey,
           apiUrl: daytonaConfig.apiUrl,
           signal,
         });
+        if (!sRes.ok) {
+          return {
+            ok: false,
+            summary: `Pencarian "${pattern}" gagal`,
+            response: sRes,
+          };
+        }
         return {
-          ok: Boolean(sRes.ok),
-          summary: `Pencarian "${pattern}": ${sRes.matchCount || 0} hasil dari ${sRes.filesScanned || 0} file`,
+          ok: true,
+          summary: `Pencarian "${pattern}": ${sRes.matchCount || 0}/${sRes.totalMatches ?? sRes.matchCount ?? 0} hasil dari ${sRes.filesScanned || 0} file${sRes.truncated ? ' (truncated)' : ''}`,
           response: sRes,
         };
       }
+      let re = null;
+      if (args?.isRegex) {
+        try {
+          re = new RegExp(pattern, 'i');
+        } catch (regexErr) {
+          return {
+            ok: false,
+            summary: 'Regex tidak valid',
+            response: { ok: false, error: `Regex tidak valid: ${regexErr instanceof Error ? regexErr.message : String(regexErr)}` },
+          };
+        }
+      }
       const q = pattern.toLowerCase();
-      const re = args?.isRegex ? new RegExp(pattern, 'i') : null;
       const matches = [];
+      const fileCounts = Object.create(null);
+      let filesScanned = 0;
+      let totalMatches = 0;
+      const limit = 80;
       for (const [fp, fileObj] of Object.entries(files)) {
+        if (cleanDir && !fp.startsWith(cleanDir + '/') && fp !== cleanDir) continue;
+        filesScanned++;
         const lines = String(fileObj.content || '').split('\n');
         for (let i = 0; i < lines.length; i++) {
           if (re ? re.test(lines[i]) : lines[i].toLowerCase().includes(q)) {
-            matches.push({ path: fp, line: i + 1, text: lines[i].trim().slice(0, 220) });
-            if (matches.length >= 80) break;
+            fileCounts[fp] = (fileCounts[fp] || 0) + 1;
+            if (totalMatches >= offsetVal && matches.length < limit) {
+              matches.push({ path: fp, line: i + 1, text: lines[i].trim().slice(0, 220) });
+            }
+            totalMatches++;
           }
         }
-        if (matches.length >= 80) break;
       }
+      const topFiles = Object.entries(fileCounts)
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 25)
+        .map(([p, count]) => ({ path: p, count }));
+      const truncated = totalMatches > offsetVal + matches.length;
       return {
         ok: true,
-        summary: `Pencarian "${pattern}": ${matches.length} hasil`,
-        response: { ok: true, matchCount: matches.length, matches },
+        summary: `Pencarian "${pattern}": ${matches.length}/${totalMatches} hasil${truncated ? ' (truncated)' : ''}`,
+        response: {
+          ok: true,
+          filesScanned,
+          matchCount: matches.length,
+          totalMatches,
+          filesWithMatches: Object.keys(fileCounts).length,
+          offset: offsetVal,
+          truncated,
+          ...(truncated ? { nextOffset: offsetVal + matches.length } : {}),
+          topFiles,
+          matches,
+        },
       };
     }
 
@@ -1898,8 +1945,116 @@ export async function runResilientGeminiChat({
     ...(isDeviceMode ? DEVICE_TOOL_DECLARATIONS : []),
   ];
 
+  const READ_ONLY_DEDUP_TOOLS = new Set([
+    'workspace_list_files',
+    'workspace_search',
+    'workspace_read_file',
+    'github_list_files',
+    'github_search_code',
+    'github_read_file',
+  ]);
+  const MUTATING_WORKSPACE_TOOLS = new Set([
+    'workspace_write_file',
+    'workspace_patch_file',
+    'workspace_delete_file',
+    'sandbox_clone_github',
+    'sandbox_run_command',
+  ]);
+
+  const buildToolArgsSummary = (name, rawArgs) => {
+    const a = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
+    if (typeof name === 'string' && name.startsWith('device_')) {
+      return String(
+        a.reason ||
+          a.appOrUrl ||
+          a.combo ||
+          (typeof a.x === 'number' ? `(${a.x}, ${a.y})` : name)
+      );
+    }
+    if (typeof name === 'string' && name.startsWith('sandbox_')) {
+      return String(
+        a.command ||
+          (name === 'sandbox_start_preview'
+            ? 'port ' + (a.port || 5173)
+            : name === 'sandbox_clone_github'
+              ? [a.owner || githubProject?.owner, a.repo || githubProject?.repo].filter(Boolean).join('/') || 'clone'
+              : 'sandbox')
+      );
+    }
+    if (name === 'workspace_search') {
+      const pat = String(a.pattern || '').trim();
+      const d = normWsPath(a.dir || a.directory || '');
+      const off = Math.max(0, Number(a.offset) || 0);
+      const shortPat = pat.length > 56 ? pat.slice(0, 53) + '...' : pat;
+      return `"${shortPat}"${d ? ` in ${d}` : ''}${off > 0 ? ` @${off}` : ''}`;
+    }
+    if (name === 'workspace_list_files') {
+      const d = normWsPath(a.dir || a.directory || '');
+      const q = String(a.query || '').trim();
+      return [d, q].filter(Boolean).join(' · ') || 'all';
+    }
+    if (name === 'workspace_read_file') {
+      const p = normWsPath(a.path || '');
+      const rng = a.startLine || a.endLine ? `:${a.startLine ?? 1}-${a.endLine ?? 'end'}` : '';
+      return (p || 'workspace') + rng;
+    }
+    if (name === 'emergent_update_task') {
+      return `${String(a.taskId || 'task')}:${String(a.status || 'completed')}`;
+    }
+    if (name === 'workspace_verify_project') return 'verify';
+    if (typeof name === 'string' && (name.startsWith('emergent_') || name.startsWith('workspace_'))) {
+      return String(a.path || a.taskId || a.title || 'workspace');
+    }
+    if (name === 'github_read_file') return String(a.path || '');
+    if (name === 'github_search_code') return String(a.query || '');
+    return String(a.prefix || 'root');
+  };
+
+  const buildCanonicalToolSig = (name, rawArgs, argsSummary) => {
+    const a = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
+    if (name === 'workspace_search') {
+      return `workspace_search::${String(a.pattern || '').trim()}::${normWsPath(a.dir || a.directory || '')}::${Boolean(a.isRegex)}::${Math.max(0, Number(a.offset) || 0)}`;
+    }
+    if (name === 'workspace_list_files') {
+      return `workspace_list_files::${normWsPath(a.dir || a.directory || '')}::${String(a.query || '').trim().toLowerCase()}`;
+    }
+    if (name === 'workspace_read_file') {
+      return `workspace_read_file::${normWsPath(a.path || '')}#${a.startLine ?? 1}-${a.endLine ?? 'end'}`;
+    }
+    const rangeTag =
+      name === 'github_read_file' && (a.startLine || a.endLine)
+        ? `#${a.startLine ?? 1}-${a.endLine ?? 'end'}`
+        : '';
+    return `${name}::${argsSummary}${rangeTag}`;
+  };
+
   const workingContents = buildGeminiContents(messages);
   const completedToolSignatureSet = new Set();
+  const readOnlyToolCache = new Map();
+
+  const invalidateWorkspaceCaches = (mutatedPath = '', invalidateAllReads = false) => {
+    const normMutated = normWsPath(mutatedPath);
+    for (const key of Array.from(completedToolSignatureSet)) {
+      if (
+        key.startsWith('workspace_search::') ||
+        key.startsWith('workspace_list_files::') ||
+        (key.startsWith('workspace_read_file::') &&
+          (invalidateAllReads || (normMutated && key.startsWith(`workspace_read_file::${normMutated}`))))
+      ) {
+        completedToolSignatureSet.delete(key);
+      }
+    }
+    for (const key of Array.from(readOnlyToolCache.keys())) {
+      if (
+        key.startsWith('workspace_search::') ||
+        key.startsWith('workspace_list_files::') ||
+        (key.startsWith('workspace_read_file::') &&
+          (invalidateAllReads || (normMutated && key.startsWith(`workspace_read_file::${normMutated}`))))
+      ) {
+        readOnlyToolCache.delete(key);
+      }
+    }
+  };
 
   if (continueFrom && typeof continueFrom === 'object') {
     const prevTools = Array.isArray(continueFrom.completedTools)
@@ -1911,16 +2066,27 @@ export async function runResilientGeminiChat({
       typeof continueFrom.partialThought === 'string' ? continueFrom.partialThought : '';
 
     if (prevTools.length > 0) {
-      const doneTools = prevTools.filter((item) => item && item.status === 'done');
-      for (const item of doneTools) {
-        completedToolSignatureSet.add(`${item.name}::${item.argsSummary || ''}`);
+      for (const item of prevTools) {
+        if (!item) continue;
+        if (MUTATING_WORKSPACE_TOOLS.has(item.name)) {
+          const isBroadMutation = item.name === 'sandbox_clone_github' || item.name === 'sandbox_run_command';
+          invalidateWorkspaceCaches(item.argsSummary || '', isBroadMutation);
+          continue;
+        }
+        if (item.status === 'done' && READ_ONLY_DEDUP_TOOLS.has(item.name)) {
+          completedToolSignatureSet.add(`${item.name}::${item.argsSummary || ''}`);
+        }
       }
-      const toolSummaryLines = prevTools
-        .map(
-          (item, i) =>
-            `${i + 1}. [${item.status || 'done'}] ${item.name}(${item.argsSummary || ''})${item.resultSummary ? ` -> ${item.resultSummary}` : ''}`
-        )
-        .join('\n');
+      const recentPrevTools = prevTools.length > 60 ? prevTools.slice(-60) : prevTools;
+      const omittedCount = prevTools.length - recentPrevTools.length;
+      const toolSummaryLines =
+        (omittedCount > 0 ? `... (${omittedCount} langkah awal diringkas)\n` : '') +
+        recentPrevTools
+          .map(
+            (item, i) =>
+              `${omittedCount + i + 1}. [${item.status || 'done'}] ${item.name}(${item.argsSummary || ''})${item.resultSummary ? ` -> ${item.resultSummary}` : ''}`
+          )
+          .join('\n');
 
       const wsPlanCheckpoint =
         isEmergentMode && workspaceState.plan
@@ -1973,10 +2139,17 @@ export async function runResilientGeminiChat({
   let toolsHaveBeenUsed = false;
 
   const MAX_TOOL_ROUNDS = isDeviceMode ? 24 : isEmergentMode ? 28 : hasGitHubTools ? 6 : 1;
+  const MAX_TOTAL_TOOL_CALLS = isDeviceMode ? 48 : isEmergentMode ? 80 : 24;
+  const MAX_SEARCH_CALLS = 20;
+  let totalToolCallsExecuted = 0;
+  let searchCallsExecuted = 0;
   let hitRoundLimit = false;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    const allowToolsThisRound = hasAnyTools && round < MAX_TOOL_ROUNDS - 1;
+    const allowToolsThisRound =
+      hasAnyTools &&
+      round < MAX_TOOL_ROUNDS - 1 &&
+      totalToolCallsExecuted < MAX_TOTAL_TOOL_CALLS;
     const isFinalSynthesisRound = hasAnyTools && !allowToolsThisRound;
 
     const failedKeysThisRound = new Set();
@@ -2247,77 +2420,146 @@ export async function runResilientGeminiChat({
         const isSandboxTool = typeof fc.name === 'string' && fc.name.startsWith('sandbox_');
         const isDeviceTool = typeof fc.name === 'string' && fc.name.startsWith('device_');
 
-        const argsSummary = isDeviceTool
-          ? String(
-              fc.args?.reason ||
-                fc.args?.appOrUrl ||
-                fc.args?.combo ||
-                (typeof fc.args?.x === 'number' ? `(${fc.args.x}, ${fc.args.y})` : fc.name)
-            )
-          : isSandboxTool
-          ? String(fc.args?.command || (fc.name === 'sandbox_start_preview' ? 'port ' + (fc.args?.port || 5173) : 'sandbox'))
-          : isWorkspaceTool
-          ? String(
-              fc.args?.path ||
-                fc.args?.taskId ||
-                fc.args?.title ||
-                (fc.name === 'workspace_verify_project' ? 'verify' : 'workspace')
-            )
-          : fc.name === 'github_read_file'
-            ? String(fc.args?.path || '')
-            : fc.name === 'github_search_code'
-              ? String(fc.args?.query || '')
-              : String(fc.args?.prefix || 'root');
+        const argsSummary = buildToolArgsSummary(fc.name, fc.args);
 
         sendEvent('tool_call', { id: callId, name: fc.name, argsSummary, status: 'running' });
 
-        const rangeTag =
-          fc.name === 'github_read_file' && (fc.args?.startLine || fc.args?.endLine)
-            ? `#${fc.args?.startLine ?? 1}-${fc.args?.endLine ?? 'end'}`
-            : '';
-        const sig = `${fc.name}::${argsSummary}${rangeTag}`;
-        const shouldSkipCached =
-          !isWorkspaceTool && !isSandboxTool && !isDeviceTool && completedToolSignatureSet.has(sig);
-        const toolOutcome = shouldSkipCached
-          ? {
-              ok: true,
-              summary: 'Skipped (sudah dijalankan pada state sebelumnya)',
+        totalToolCallsExecuted += 1;
+        if (totalToolCallsExecuted > MAX_TOTAL_TOOL_CALLS) {
+          const budgetMsg = `Batas maksimal ${MAX_TOTAL_TOOL_CALLS} tool call per giliran tercapai.`;
+          sendEvent('tool_result', {
+            id: callId,
+            name: fc.name,
+            argsSummary,
+            status: 'error',
+            resultSummary: budgetMsg,
+          });
+          return {
+            functionResponse: {
+              name: fc.name,
               response: {
-                alreadyExecuted: true,
-                note: `Tool ${fc.name}(${argsSummary}) sudah dijalankan pada state sebelum Continue. Jangan panggil ulang; gunakan konteks yang sudah ada atau langsung tulis jawaban akhir.`,
+                error: `${budgetMsg} Hentikan eksplorasi/pemanggilan tool tambahan dan segera selesaikan tugas atau tulis ringkasan akhir.`,
+                budgetExhausted: true,
               },
-            }
-          : isDeviceTool
-            ? await executeDeviceAgentTool({
+            },
+          };
+        }
+
+        if (fc.name === 'workspace_search' || fc.name === 'github_search_code') {
+          searchCallsExecuted += 1;
+          if (searchCallsExecuted > MAX_SEARCH_CALLS) {
+            const searchBudgetMsg = `Batas maksimal ${MAX_SEARCH_CALLS} pencarian per giliran tercapai.`;
+            sendEvent('tool_result', {
+              id: callId,
+              name: fc.name,
+              argsSummary,
+              status: 'error',
+              resultSummary: searchBudgetMsg,
+            });
+            return {
+              functionResponse: {
                 name: fc.name,
-                args: fc.args || {},
-                deviceId,
-                approvalMode: deviceApprovalMode,
-                sendEvent,
-                signal,
-              })
-          : isSandboxTool
-            ? await executeDaytonaAgentTool({ githubProject, githubToken, 
-                name: fc.name,
-                args: fc.args || {},
-                workspaceState,
-                daytonaConfig,
-                sendEvent,
-                signal,
-              })
-            : isWorkspaceTool
-              ? await executeWorkspaceTool({ name: fc.name,
-                  args: fc.args || {},
-                  workspaceState,
-                  sendEvent, daytonaConfig, signal })
-            : await executeGitHubTool({
-                name: fc.name,
-                args: fc.args,
-                githubProject,
-                githubToken,
-                signal,
-              });
-        if (toolOutcome.ok) completedToolSignatureSet.add(sig);
+                response: {
+                  error: `${searchBudgetMsg} Gunakan daftar file dari workspace_list_files atau topFiles hasil sebelumnya, lalu baca/edit file target secara langsung.`,
+                  searchBudgetExhausted: true,
+                },
+              },
+            };
+          }
+        }
+
+        const sig = buildCanonicalToolSig(fc.name, fc.args, argsSummary);
+        const isReadOnlyDedup = READ_ONLY_DEDUP_TOOLS.has(fc.name);
+        const shouldSkipCached =
+          !isSandboxTool &&
+          !isDeviceTool &&
+          isReadOnlyDedup &&
+          completedToolSignatureSet.has(sig);
+
+        let toolOutcome;
+        if (shouldSkipCached) {
+          const cached = readOnlyToolCache.get(sig);
+          toolOutcome = {
+            ok: true,
+            summary: cached ? `Cached: ${cached.summary}` : 'Skipped (sudah dijalankan sebelumnya)',
+            response: {
+              alreadyExecuted: true,
+              note: `Tool ${fc.name}(${argsSummary}) sudah dijalankan dengan argumen identik sebelumnya. Jangan panggil ulang dengan parameter sama; gunakan data yang sudah ada atau lanjutkan ke langkah berikutnya.`,
+              ...(cached?.compactResponse ? { cachedSummary: cached.compactResponse } : {}),
+            },
+          };
+        } else if (isDeviceTool) {
+          toolOutcome = await executeDeviceAgentTool({
+            name: fc.name,
+            args: fc.args || {},
+            deviceId,
+            approvalMode: deviceApprovalMode,
+            sendEvent,
+            signal,
+          });
+        } else if (isSandboxTool) {
+          toolOutcome = await executeDaytonaAgentTool({
+            githubProject,
+            githubToken,
+            name: fc.name,
+            args: fc.args || {},
+            workspaceState,
+            daytonaConfig,
+            sendEvent,
+            signal,
+          });
+        } else if (isWorkspaceTool) {
+          toolOutcome = await executeWorkspaceTool({
+            name: fc.name,
+            args: fc.args || {},
+            workspaceState,
+            sendEvent,
+            daytonaConfig,
+            githubProject,
+            githubToken,
+            signal,
+          });
+        } else {
+          toolOutcome = await executeGitHubTool({
+            name: fc.name,
+            args: fc.args,
+            githubProject,
+            githubToken,
+            signal,
+          });
+        }
+
+        if (toolOutcome.ok && !shouldSkipCached) {
+          if (MUTATING_WORKSPACE_TOOLS.has(fc.name)) {
+            const isBroadMutation =
+              fc.name === 'sandbox_clone_github' || fc.name === 'sandbox_run_command';
+            invalidateWorkspaceCaches(fc.args?.path || argsSummary, isBroadMutation);
+          } else if (isReadOnlyDedup) {
+            completedToolSignatureSet.add(sig);
+            const r = toolOutcome.response || {};
+            const compactResponse =
+              fc.name === 'workspace_search'
+                ? {
+                    filesScanned: r.filesScanned,
+                    matchCount: r.matchCount,
+                    totalMatches: r.totalMatches,
+                    truncated: r.truncated,
+                    ...(r.nextOffset !== undefined ? { nextOffset: r.nextOffset } : {}),
+                    ...(Array.isArray(r.topFiles) ? { topFiles: r.topFiles.slice(0, 15) } : {}),
+                  }
+                : fc.name === 'workspace_list_files'
+                  ? { totalFiles: r.totalFiles, truncated: r.truncated }
+                  : {
+                      path: r.path,
+                      ...(r.totalLines !== undefined ? { totalLines: r.totalLines } : {}),
+                      source: r.source,
+                    };
+            readOnlyToolCache.set(sig, {
+              summary: toolOutcome.summary,
+              compactResponse,
+            });
+          }
+        }
         if (toolOutcome.frame && toolOutcome.frame.imageBase64) {
           collectedFrames.push(toolOutcome.frame);
         }
@@ -2377,6 +2619,83 @@ export async function runResilientGeminiChat({
     }
 
     workingContents.push({ role: 'user', parts: functionResponseParts });
+
+    // Smart context pruning: padatkan hasil read/search/list lama di workingContents agar payload & latensi tidak membengkak
+    if (!isDeviceMode) {
+      const toolTurnIndices = [];
+      for (let ti = 0; ti < workingContents.length; ti++) {
+        const t = workingContents[ti];
+        if (t?.role === 'user' && Array.isArray(t.parts) && t.parts.some((p) => p?.functionResponse)) {
+          toolTurnIndices.push(ti);
+        }
+      }
+      const KEEP_RECENT_TOOL_TURNS = 4;
+      if (toolTurnIndices.length > KEEP_RECENT_TOOL_TURNS) {
+        const pruneUpTo = toolTurnIndices.length - KEEP_RECENT_TOOL_TURNS;
+        for (let k = 0; k < pruneUpTo; k++) {
+          const turn = workingContents[toolTurnIndices[k]];
+          turn.parts = turn.parts.map((part) => {
+            const fr = part?.functionResponse;
+            if (!fr || !fr.response || typeof fr.response !== 'object') return part;
+            const resp = fr.response;
+            if (resp._pruned) return part;
+
+            if (fr.name === 'workspace_search' && Array.isArray(resp.matches) && resp.matches.length > 5) {
+              return {
+                functionResponse: {
+                  name: fr.name,
+                  response: {
+                    ok: resp.ok,
+                    filesScanned: resp.filesScanned,
+                    matchCount: resp.matchCount,
+                    totalMatches: resp.totalMatches,
+                    truncated: resp.truncated,
+                    ...(resp.nextOffset !== undefined ? { nextOffset: resp.nextOffset } : {}),
+                    ...(Array.isArray(resp.topFiles) ? { topFiles: resp.topFiles.slice(0, 10) } : {}),
+                    matches: resp.matches.slice(0, 5),
+                    _pruned: 'Hasil match lama dipadatkan (sisa topFiles dipertahankan).',
+                  },
+                },
+              };
+            }
+
+            if (fr.name === 'workspace_list_files' && Array.isArray(resp.files) && resp.files.length > 30) {
+              return {
+                functionResponse: {
+                  name: fr.name,
+                  response: {
+                    totalFiles: resp.totalFiles,
+                    truncated: resp.truncated,
+                    filesPreview: resp.files.slice(0, 20).map((f) => f?.path || f),
+                    _pruned: 'Daftar file lama dipadatkan untuk hemat token.',
+                  },
+                },
+              };
+            }
+
+            if (
+              (fr.name === 'workspace_read_file' || fr.name === 'github_read_file') &&
+              typeof resp.content === 'string' &&
+              resp.content.length > 1500
+            ) {
+              return {
+                functionResponse: {
+                  name: fr.name,
+                  response: {
+                    path: resp.path,
+                    ...(resp.totalLines !== undefined ? { totalLines: resp.totalLines } : {}),
+                    contentPreview: resp.content.slice(0, 500) + '\n... [isi file lama dipadatkan untuk hemat token] ...',
+                    _pruned: true,
+                  },
+                },
+              };
+            }
+
+            return part;
+          });
+        }
+      }
+    }
   }
 
   if (totalAnswerText.trim().length === 0) {
