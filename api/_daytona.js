@@ -709,12 +709,17 @@ export async function readDaytonaFile({
   startLine,
   endLine,
   maxBytes = 1_500_000,
+  skipEnsure = false,
+  toolboxBaseUrl,
   apiKey,
   apiUrl,
   signal,
 }) {
   const cleanPath = normalizeSafeRelPath(filePath);
-  const sb = await ensureDaytonaSandbox({ sandboxId, apiKey, apiUrl, signal });
+  const sb =
+    skipEnsure && sandboxId
+      ? { id: sandboxId }
+      : await ensureDaytonaSandbox({ sandboxId, apiKey, apiUrl, signal });
   const sLineVal = Number.isFinite(Number(startLine)) ? Math.max(1, Number(startLine)) : null;
   const eLineVal = Number.isFinite(Number(endLine)) ? Math.max(1, Number(endLine)) : null;
   const script = String.raw`
@@ -743,6 +748,7 @@ console.log(JSON.stringify({ ok: true, path: rel, content, size: st.size, totalL
 
   const res = await execDaytonaCommand({
     sandboxId: sb.id,
+    toolboxBaseUrl,
     command: `mkdir -p ${appDir} && cd ${appDir} && printf '%s' '${utf8ToBase64(script)}' | base64 -d > /tmp/adam-readfile.cjs && node /tmp/adam-readfile.cjs`,
     timeoutSec: 30,
     apiKey,
@@ -751,7 +757,7 @@ console.log(JSON.stringify({ ok: true, path: rel, content, size: st.size, totalL
   });
 
   const parsed = parseJsonOutputSafe(res.output, 'readDaytonaFile');
-  return { sandboxId: sb.id, ...parsed };
+  return { sandboxId: sb.id, toolboxBaseUrl: res.toolboxBaseUrl, ...parsed };
 }
 
 export async function writeDaytonaFile({
@@ -760,14 +766,20 @@ export async function writeDaytonaFile({
   content,
   appDir = '$HOME/adam-app',
   projectId = '',
+  skipEnsure = false,
+  toolboxBaseUrl,
   apiKey,
   apiUrl,
   signal,
 }) {
   const cleanPath = normalizeSafeRelPath(filePath);
-  const sb = await ensureDaytonaSandbox({ sandboxId, projectId, apiKey, apiUrl, signal });
-  await syncFilesToDaytona({
+  const sb =
+    skipEnsure && sandboxId
+      ? { id: sandboxId }
+      : await ensureDaytonaSandbox({ sandboxId, projectId, apiKey, apiUrl, signal });
+  const syncRes = await syncFilesToDaytona({
     sandboxId: sb.id,
+    toolboxBaseUrl,
     files: [{ path: cleanPath, content: String(content ?? '') }],
     appDir,
     cleanSrc: false,
@@ -776,7 +788,7 @@ export async function writeDaytonaFile({
     apiUrl,
     signal,
   });
-  return { ok: true, sandboxId: sb.id, path: cleanPath };
+  return { ok: true, sandboxId: sb.id, toolboxBaseUrl: syncRes.toolboxBaseUrl, path: cleanPath };
 }
 
 export async function deleteDaytonaFile({
@@ -784,14 +796,20 @@ export async function deleteDaytonaFile({
   filePath,
   appDir = '$HOME/adam-app',
   projectId = '',
+  skipEnsure = false,
+  toolboxBaseUrl,
   apiKey,
   apiUrl,
   signal,
 }) {
   const cleanPath = normalizeSafeRelPath(filePath);
-  const sb = await ensureDaytonaSandbox({ sandboxId, projectId, apiKey, apiUrl, signal });
-  await syncFilesToDaytona({
+  const sb =
+    skipEnsure && sandboxId
+      ? { id: sandboxId }
+      : await ensureDaytonaSandbox({ sandboxId, projectId, apiKey, apiUrl, signal });
+  const syncRes = await syncFilesToDaytona({
     sandboxId: sb.id,
+    toolboxBaseUrl,
     files: [],
     deletedPaths: [cleanPath],
     allowEmpty: true,
@@ -802,7 +820,7 @@ export async function deleteDaytonaFile({
     apiUrl,
     signal,
   });
-  return { ok: true, sandboxId: sb.id, path: cleanPath };
+  return { ok: true, sandboxId: sb.id, toolboxBaseUrl: syncRes.toolboxBaseUrl, path: cleanPath };
 }
 
 export async function listDaytonaTree({
@@ -811,11 +829,16 @@ export async function listDaytonaTree({
   dir = '',
   query = '',
   maxResults = 5000,
+  skipEnsure = false,
+  toolboxBaseUrl,
   apiKey,
   apiUrl,
   signal,
 }) {
-  const sb = await ensureDaytonaSandbox({ sandboxId, apiKey, apiUrl, signal });
+  const sb =
+    skipEnsure && sandboxId
+      ? { id: sandboxId }
+      : await ensureDaytonaSandbox({ sandboxId, apiKey, apiUrl, signal });
   const script = [
     "const fs=require('fs'),path=require('path');",
     "const root=process.cwd();",
@@ -832,6 +855,7 @@ export async function listDaytonaTree({
 
   const res = await execDaytonaCommand({
     sandboxId: sb.id,
+    toolboxBaseUrl,
     command: `mkdir -p ${appDir} && cd ${appDir} && printf '%s' '${utf8ToBase64(script)}' | base64 -d > /tmp/adam-listtree.cjs && node /tmp/adam-listtree.cjs`,
     timeoutSec: 30,
     apiKey,
@@ -839,7 +863,7 @@ export async function listDaytonaTree({
     signal,
   });
   const parsed = parseJsonOutputSafe(res.output, 'listDaytonaTree');
-  return { sandboxId: sb.id, ...parsed };
+  return { sandboxId: sb.id, toolboxBaseUrl: res.toolboxBaseUrl, ...parsed };
 }
 
 export async function searchDaytonaFiles({
@@ -850,11 +874,16 @@ export async function searchDaytonaFiles({
   isRegex = false,
   offset = 0,
   maxMatches = 80,
+  skipEnsure = false,
+  toolboxBaseUrl,
   apiKey,
   apiUrl,
   signal,
 }) {
-  const sb = await ensureDaytonaSandbox({ sandboxId, apiKey, apiUrl, signal });
+  const sb =
+    skipEnsure && sandboxId
+      ? { id: sandboxId }
+      : await ensureDaytonaSandbox({ sandboxId, apiKey, apiUrl, signal });
   const cleanDir = String(dir || '').replace(/^\/+|\/+$/g, '');
   const limitVal = Math.min(200, Math.max(1, Number(maxMatches) || 80));
   const offsetVal = Math.max(0, Number(offset) || 0);
@@ -936,6 +965,7 @@ console.log(JSON.stringify({
 
   const res = await execDaytonaCommand({
     sandboxId: sb.id,
+    toolboxBaseUrl,
     command: `mkdir -p ${appDir} && cd ${appDir} && printf '%s' '${utf8ToBase64(script)}' | base64 -d > /tmp/adam-search.cjs && node /tmp/adam-search.cjs`,
     timeoutSec: 30,
     apiKey,
@@ -943,7 +973,7 @@ console.log(JSON.stringify({
     signal,
   });
   const parsed = parseJsonOutputSafe(res.output, 'searchDaytonaFiles');
-  return { sandboxId: sb.id, ...parsed };
+  return { sandboxId: sb.id, toolboxBaseUrl: res.toolboxBaseUrl, ...parsed };
 }
 
 export async function cloneGitHubIntoDaytona({

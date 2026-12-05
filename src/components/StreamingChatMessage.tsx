@@ -117,9 +117,28 @@ export const StreamingChatMessage = memo(function StreamingChatMessage({
   }, [override]);
 
   if (!override || !split) {
+    const safeMessage: ChatMessageType =
+      message.isStreaming && !isStreamingGlobal
+        ? {
+            ...message,
+            isStreaming: false,
+            statusText: undefined,
+            stopped: message.stopped ?? true,
+            toolEvents: message.toolEvents?.map((t) =>
+              t.status === 'running'
+                ? {
+                    ...t,
+                    status: 'error',
+                    resultSummary: t.resultSummary || 'Terputus sebelum selesai',
+                  }
+                : t
+            ),
+          }
+        : message;
+
     return (
       <ChatMessage
-        message={message}
+        message={safeMessage}
         compact={compact}
         thinkingEnabled={thinkingEnabled}
         isLastAssistant={isLastAssistant}

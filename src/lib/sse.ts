@@ -59,7 +59,89 @@ export interface StreamHandlers {
 }
 
 const MAX_VERCEL_SAFE_BYTES = 4_000_000;
+const INITIAL_FETCH_TIMEOUT_MS = 35_000;
+const CLIENT_STREAM_IDLE_MS = 45_000;
 const utf8Encoder = new TextEncoder();
+
+class StreamWatchdogError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StreamWatchdogError';
+  }
+}
+
+async function readStreamWithIdleWatchdog(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+  lastActivityAt: number,
+  idleMs = CLIENT_STREAM_IDLE_MS
+): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: number | undefined;
+
+    const cleanup = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+    };
+
+    const failIdle = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void reader.cancel().catch(() => {});
+      reject(
+        new StreamWatchdogError(
+          'Koneksi stream terhenti (tidak ada data dari server >45 detik). Klik Continue untuk melanjutkan.'
+        )
+      );
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+
+    const onVisibilityChange = () => {
+      if (settled || document.visibilityState !== 'visible') return;
+      if (Date.now() - lastActivityAt >= idleMs) {
+        if (timer !== undefined) window.clearTimeout(timer);
+        timer = window.setTimeout(failIdle, 4_000);
+      }
+    };
+
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    timer = window.setTimeout(failIdle, idleMs);
+
+    reader.read().then(
+      (res) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(res);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    );
+  });
+}
 
 function buildSafeChatPayloadJson(payload: StreamChatPayload): { json: string; bytes: number } {
   const serialize = (
@@ -345,37 +427,66 @@ export async function streamChatCompletion(
     return;
   }
 
-  const response = await fetch('/api/chat', {
-    method: 'POST',
-    headers,
-    body: safeBody,
-    signal: handlers.signal,
-  });
+  const streamController = new AbortController();
+  const onParentAbort = () => streamController.abort();
+  if (handlers.signal.aborted) {
+    streamController.abort();
+  } else {
+    handlers.signal.addEventListener('abort', onParentAbort, { once: true });
+  }
 
-  if (!response.ok) {
-    const errText = await response.text();
-    if (
-      response.status === 413 ||
-      /FUNCTION_PAYLOAD_TOO_LARGE|Request Entity Too Large/i.test(errText)
-    ) {
-      handlers.onError(
-        'Ukuran payload melebihi batas 4.5 MB Vercel (HTTP 413). Kurangi ukuran atau jumlah lampiran lalu coba lagi.'
-      );
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  try {
+    let fetchTimedOut = false;
+    const fetchTimer = window.setTimeout(() => {
+      fetchTimedOut = true;
+      streamController.abort();
+    }, INITIAL_FETCH_TIMEOUT_MS);
+
+    let response: Response;
+    try {
+      response = await fetch('/api/chat', {
+        method: 'POST',
+        headers,
+        body: safeBody,
+        signal: streamController.signal,
+      });
+    } catch (err) {
+      if (fetchTimedOut && !handlers.signal.aborted) {
+        handlers.onError(
+          'Server tidak merespons dalam 35 detik. Klik Continue atau coba lagi.'
+        );
+        return;
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(fetchTimer);
+    }
+
+    if (!response.ok) {
+      const errText = await response.text();
+      if (
+        response.status === 413 ||
+        /FUNCTION_PAYLOAD_TOO_LARGE|Request Entity Too Large/i.test(errText)
+      ) {
+        handlers.onError(
+          'Ukuran payload melebihi batas 4.5 MB Vercel (HTTP 413). Kurangi ukuran atau jumlah lampiran lalu coba lagi.'
+        );
+        return;
+      }
+      handlers.onError(errText || `HTTP Error ${response.status}`);
       return;
     }
-    handlers.onError(errText || `HTTP Error ${response.status}`);
-    return;
-  }
 
-  if (!response.body) {
-    handlers.onError('Browser tidak menerima ReadableStream dari server.');
-    return;
-  }
+    if (!response.body) {
+      handlers.onError('Browser tidak menerima ReadableStream dari server.');
+      return;
+    }
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let receivedTerminalEvent = false;
+    reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let receivedTerminalEvent = false;
 
   const processBlock = (rawBlock: string) => {
     if (!rawBlock.trim() || rawBlock.startsWith(':')) return;
@@ -445,27 +556,48 @@ export async function streamChatCompletion(
     }
   };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
+    let lastActivityAt = Date.now();
+    try {
+      while (true) {
+        const { value, done } = await readStreamWithIdleWatchdog(
+          reader,
+          streamController.signal,
+          lastActivityAt
+        );
+        if (done) break;
+        lastActivityAt = Date.now();
 
-    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
 
-    let boundaryIndex: number;
-    while ((boundaryIndex = buffer.indexOf('\n\n')) !== -1) {
-      const rawBlock = buffer.slice(0, boundaryIndex);
-      buffer = buffer.slice(boundaryIndex + 2);
-      processBlock(rawBlock);
+        let boundaryIndex: number;
+        while ((boundaryIndex = buffer.indexOf('\n\n')) !== -1) {
+          const rawBlock = buffer.slice(0, boundaryIndex);
+          buffer = buffer.slice(boundaryIndex + 2);
+          processBlock(rawBlock);
+        }
+      }
+
+      if (buffer.trim()) {
+        processBlock(buffer);
+      }
+    } catch (err) {
+      if (err instanceof StreamWatchdogError) {
+        receivedTerminalEvent = true;
+        handlers.onError(err.message);
+        return;
+      }
+      throw err;
     }
-  }
 
-  if (buffer.trim()) {
-    processBlock(buffer);
-  }
-
-  if (!receivedTerminalEvent && !handlers.signal.aborted) {
-    handlers.onError(
-      'Koneksi stream SSE terputus mendadak sebelum server selesai mengirim respons (timeout / jaringan terputus).'
-    );
+    if (!receivedTerminalEvent && !handlers.signal.aborted) {
+      handlers.onError(
+        'Koneksi stream SSE terputus mendadak sebelum server selesai mengirim respons (timeout / jaringan terputus).'
+      );
+    }
+  } finally {
+    handlers.signal.removeEventListener('abort', onParentAbort);
+    if (reader) {
+      void reader.cancel().catch(() => {});
+    }
   }
 }

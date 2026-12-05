@@ -467,6 +467,24 @@ function detectWsLang(p) {
   return 'text';
 }
 
+function canSkipDaytonaEnsure(workspaceState) {
+  return Boolean(
+    workspaceState.daytonaSandboxId &&
+      workspaceState.verifiedSandboxId === workspaceState.daytonaSandboxId &&
+      workspaceState.toolboxBaseUrl
+  );
+}
+
+function recordDaytonaVerified(workspaceState, res) {
+  if (res?.sandboxId) workspaceState.verifiedSandboxId = res.sandboxId;
+  if (res?.toolboxBaseUrl) workspaceState.toolboxBaseUrl = res.toolboxBaseUrl;
+}
+
+function resetDaytonaVerified(workspaceState) {
+  workspaceState.verifiedSandboxId = '';
+  workspaceState.toolboxBaseUrl = undefined;
+}
+
 async function fetchFullWorkspaceFileContent(p, { files, workspaceState, daytonaConfig, githubProject, githubToken, startLine, endLine, signal }) {
   const existing = files[p];
   if (existing && !isTruncatedWorkspaceFile(existing)) {
@@ -484,13 +502,17 @@ async function fetchFullWorkspaceFileContent(p, { files, workspaceState, daytona
       filePath: p,
       startLine,
       endLine,
+      skipEnsure: canSkipDaytonaEnsure(workspaceState),
+      toolboxBaseUrl: workspaceState.toolboxBaseUrl,
       apiKey: daytonaConfig.apiKey,
       apiUrl: daytonaConfig.apiUrl,
       signal,
     }).catch((e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
     if (vmRes?.ok && typeof vmRes.content === 'string') {
+      recordDaytonaVerified(workspaceState, vmRes);
       return { ok: true, content: vmRes.content, totalLines: vmRes.totalLines, source: 'daytona-vm' };
     }
+    resetDaytonaVerified(workspaceState);
     if (!existing && vmRes?.error && !githubProject?.owner) {
       return { ok: false, error: vmRes.error };
     }
@@ -668,13 +690,18 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
       if (treePaths.length === 0 && daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
         const listed = await listDaytonaTree({
           sandboxId: workspaceState.daytonaSandboxId,
+          skipEnsure: canSkipDaytonaEnsure(workspaceState),
+          toolboxBaseUrl: workspaceState.toolboxBaseUrl,
           apiKey: daytonaConfig.apiKey,
           apiUrl: daytonaConfig.apiUrl,
           signal,
         }).catch(() => null);
         if (listed?.ok && Array.isArray(listed.paths)) {
+          recordDaytonaVerified(workspaceState, listed);
           treePaths = listed.paths;
           workspaceState.vmFileTree = treePaths;
+        } else {
+          resetDaytonaVerified(workspaceState);
         }
       }
       const includeGhTree =
@@ -760,17 +787,21 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
           dir: cleanDir,
           isRegex: Boolean(args?.isRegex),
           offset: offsetVal,
+          skipEnsure: canSkipDaytonaEnsure(workspaceState),
+          toolboxBaseUrl: workspaceState.toolboxBaseUrl,
           apiKey: daytonaConfig.apiKey,
           apiUrl: daytonaConfig.apiUrl,
           signal,
         });
         if (!sRes.ok) {
+          resetDaytonaVerified(workspaceState);
           return {
             ok: false,
             summary: `Pencarian "${pattern}" gagal`,
             response: sRes,
           };
         }
+        recordDaytonaVerified(workspaceState, sRes);
         return {
           ok: true,
           summary: `Pencarian "${pattern}": ${sRes.matchCount || 0}/${sRes.totalMatches ?? sRes.matchCount ?? 0} hasil dari ${sRes.filesScanned || 0} file${sRes.truncated ? ' (truncated)' : ''}`,
@@ -848,17 +879,24 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
       }
       sendEvent('workspace_file', { action: 'write', path: p, content, language });
       let syncedToVm = false;
-      if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
+      if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId && !workspaceState.vmSyncUnavailable) {
         const wr = await writeDaytonaFile({
           sandboxId: workspaceState.daytonaSandboxId,
           filePath: p,
           content,
           projectId: workspaceState.projectId || '',
+          skipEnsure: canSkipDaytonaEnsure(workspaceState),
+          toolboxBaseUrl: workspaceState.toolboxBaseUrl,
           apiKey: daytonaConfig.apiKey,
           apiUrl: daytonaConfig.apiUrl,
           signal,
         }).catch(() => null);
         syncedToVm = Boolean(wr?.ok);
+        if (syncedToVm) recordDaytonaVerified(workspaceState, wr);
+        else {
+          resetDaytonaVerified(workspaceState);
+          workspaceState.vmSyncUnavailable = true;
+        }
       }
       if (workspaceState.dirtyPaths instanceof Set) {
         if (syncedToVm) workspaceState.dirtyPaths.delete(p);
@@ -921,17 +959,24 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
       }
       sendEvent('workspace_file', { action: 'write', path: p, content: nextContent, language });
       let syncedToVm = false;
-      if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
+      if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId && !workspaceState.vmSyncUnavailable) {
         const wr = await writeDaytonaFile({
           sandboxId: workspaceState.daytonaSandboxId,
           filePath: p,
           content: nextContent,
           projectId: workspaceState.projectId || '',
+          skipEnsure: canSkipDaytonaEnsure(workspaceState),
+          toolboxBaseUrl: workspaceState.toolboxBaseUrl,
           apiKey: daytonaConfig.apiKey,
           apiUrl: daytonaConfig.apiUrl,
           signal,
         }).catch(() => null);
         syncedToVm = Boolean(wr?.ok);
+        if (syncedToVm) recordDaytonaVerified(workspaceState, wr);
+        else {
+          resetDaytonaVerified(workspaceState);
+          workspaceState.vmSyncUnavailable = true;
+        }
       }
       if (workspaceState.dirtyPaths instanceof Set) {
         if (syncedToVm) workspaceState.dirtyPaths.delete(p);
@@ -966,16 +1011,23 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
       }
       sendEvent('workspace_file', { action: 'delete', path: p });
       let deletedFromVm = false;
-      if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId) {
+      if (daytonaConfig?.apiKey && workspaceState.daytonaSandboxId && !workspaceState.vmSyncUnavailable) {
         const dr = await deleteDaytonaFile({
           sandboxId: workspaceState.daytonaSandboxId,
           filePath: p,
           projectId: workspaceState.projectId || '',
+          skipEnsure: canSkipDaytonaEnsure(workspaceState),
+          toolboxBaseUrl: workspaceState.toolboxBaseUrl,
           apiKey: daytonaConfig.apiKey,
           apiUrl: daytonaConfig.apiUrl,
           signal,
         }).catch(() => null);
         deletedFromVm = Boolean(dr?.ok);
+        if (deletedFromVm) recordDaytonaVerified(workspaceState, dr);
+        else {
+          resetDaytonaVerified(workspaceState);
+          workspaceState.vmSyncUnavailable = true;
+        }
       }
       return {
         ok: true,
@@ -1458,6 +1510,7 @@ async function fetchGeminiWithRotationAndRetry({
   withGoogleSearch = false,
   withUrlContext = false,
   toolMode = 'AUTO',
+  maxRetryWallMs = 55_000,
   signal,
   onStatus,
   onInfo,
@@ -1473,8 +1526,27 @@ async function fetchGeminiWithRotationAndRetry({
   let enableSearch = Boolean(withGoogleSearch);
   let enableUrl = Boolean(withUrlContext);
   await hydrateKeyCooldowns(apiKeys, keyCooldownMap);
-  const orderedKeys = buildOrderedCandidateKeys(apiKeys, excludeKeys, targetModel);
-  const maxAttempts = orderedKeys.length > 1 ? Math.min(Math.max(orderedKeys.length * 2, 4), 40) : 4;
+  const allCandidates = buildOrderedCandidateKeys(apiKeys, excludeKeys, targetModel);
+  const usableCandidates = allCandidates.filter((c) => {
+    if (excludeKeys.has(c.key)) return false;
+    const cd = getKeyCooldownState(c.key, targetModel, keyCooldownMap);
+    return !cd.isInvalid;
+  });
+  const nonExcluded = allCandidates.filter((c) => !excludeKeys.has(c.key));
+  const orderedKeys =
+    usableCandidates.length > 0
+      ? usableCandidates
+      : nonExcluded.length > 0
+        ? nonExcluded.slice(0, 3)
+        : allCandidates.slice(0, 2);
+  const maxAttempts =
+    usableCandidates.length > 1
+      ? Math.min(Math.max(usableCandidates.length, 2), 8)
+      : usableCandidates.length === 1
+        ? 3
+        : orderedKeys.length;
+  const retryDeadlineAt = Date.now() + maxRetryWallMs;
+  let configDowngrades = 0;
 
   let keyPointer = 0;
   let lastStatus = 503;
@@ -1487,7 +1559,11 @@ async function fetchGeminiWithRotationAndRetry({
 
     const current = orderedKeys[keyPointer % orderedKeys.length];
     const keyLabel = maskKeyLabel(current.key, current.idx);
-    const reqGuard = createLinkedTimeoutSignal(signal, 25_000);
+    const perAttemptTimeout =
+      attempt === 0
+        ? 25_000
+        : Math.min(25_000, Math.max(8_000, retryDeadlineAt - Date.now()));
+    const reqGuard = createLinkedTimeoutSignal(signal, perAttemptTimeout);
 
     let upstream;
     try {
@@ -1535,16 +1611,16 @@ async function fetchGeminiWithRotationAndRetry({
         scope: 'global',
       });
 
-      if (attempt + 1 < maxAttempts) {
+      if (attempt + 1 < maxAttempts && Date.now() < retryDeadlineAt) {
         if (orderedKeys.length > 1) {
           keyPointer += 1;
           const next = orderedKeys[keyPointer % orderedKeys.length];
           onStatus(
             `${lastErrorMessage} Merotasi ke ${maskKeyLabel(next.key, next.idx)} (${attempt + 2}/${maxAttempts})...`
           );
-          await sleep(250, signal);
+          await sleep(Math.min(250, Math.max(50, retryDeadlineAt - Date.now())), signal);
         } else {
-          const delay = 1000 * Math.pow(2, attempt);
+          const delay = Math.min(1000 * Math.pow(2, attempt), Math.max(200, retryDeadlineAt - Date.now()));
           onStatus(`${lastErrorMessage} Mencoba ulang dalam ${(delay / 1000).toFixed(1)}s...`);
           await sleep(delay, signal);
         }
@@ -1587,7 +1663,8 @@ async function fetchGeminiWithRotationAndRetry({
     lastStatus = upstream.status;
     lastErrorMessage = extractGeminiError(errBody, upstream.status);
 
-    if (upstream.status === 400 && wantsThinking && /thinking/i.test(errBody)) {
+    if (upstream.status === 400 && wantsThinking && configDowngrades < 4 && /thinking/i.test(errBody)) {
+      configDowngrades += 1;
       if (currentLevel === 'off') {
         currentLevel = 'minimal';
         attempt -= 1;
@@ -1605,7 +1682,8 @@ async function fetchGeminiWithRotationAndRetry({
       continue;
     }
 
-    if (upstream.status === 400 && (enableSearch || enableUrl) && /url_?context|google_?search|search|tool|built-?in|combination|multiple tools/i.test(errBody)) {
+    if (upstream.status === 400 && (enableSearch || enableUrl) && configDowngrades < 4 && /url_?context|google_?search|search|tool|built-?in|combination|multiple tools/i.test(errBody)) {
+      configDowngrades += 1;
       if (enableUrl && /url_?context/i.test(errBody)) {
         enableUrl = false;
         onInfo(`Model ${targetModel} tidak mendukung urlContext; melanjutkan tanpa urlContext.`);
@@ -1633,13 +1711,15 @@ async function fetchGeminiWithRotationAndRetry({
       }
     }
 
-    if (upstream.status === 400 && enableTools && enableToolConfig && /toolConfig|functionCallingConfig/i.test(errBody)) {
+    if (upstream.status === 400 && enableTools && enableToolConfig && configDowngrades < 4 && /toolConfig|functionCallingConfig/i.test(errBody)) {
+      configDowngrades += 1;
       enableToolConfig = false;
       attempt -= 1;
       continue;
     }
 
-    if (upstream.status === 400 && enableTools && /tool|function/i.test(errBody)) {
+    if (upstream.status === 400 && enableTools && configDowngrades < 4 && /tool|function/i.test(errBody)) {
+      configDowngrades += 1;
       enableTools = false;
       onInfo(`Model ${targetModel} tidak mendukung function calling; melanjutkan tanpa GitHub tools.`);
       attempt -= 1;
@@ -1654,7 +1734,7 @@ async function fetchGeminiWithRotationAndRetry({
     const canRotateToAnotherKey = orderedKeys.length > 1;
     const isRetryable = RETRYABLE_STATUSES.has(upstream.status) || (isBadKey && canRotateToAnotherKey);
 
-    if (isRetryable && attempt + 1 < maxAttempts) {
+    if (isRetryable && attempt + 1 < maxAttempts && Date.now() < retryDeadlineAt) {
       const retryAfterSecRaw = Number(upstream.headers.get('retry-after'));
       const coolMs = isBadKey
         ? 900_000
@@ -1675,7 +1755,10 @@ async function fetchGeminiWithRotationAndRetry({
         keyPointer += 1;
         const nextCandidate = orderedKeys[keyPointer % orderedKeys.length];
         const nextLabel = maskKeyLabel(nextCandidate.key, nextCandidate.idx);
-        const fastRotateDelay = ROTATE_IMMEDIATELY_STATUSES.has(upstream.status) || isBadKey ? 180 : 400;
+        const fastRotateDelay = Math.min(
+          ROTATE_IMMEDIATELY_STATUSES.has(upstream.status) || isBadKey ? 180 : 400,
+          Math.max(50, retryDeadlineAt - Date.now())
+        );
 
         onStatus(
           `${keyLabel} terkena (${upstream.status}). Merotasi ke ${nextLabel} (${attempt + 2}/${maxAttempts})...`
@@ -1685,10 +1768,11 @@ async function fetchGeminiWithRotationAndRetry({
       }
 
       const retryAfterSec = Number(upstream.headers.get('retry-after'));
-      const baseDelay =
+      const rawDelay =
         Number.isFinite(retryAfterSec) && retryAfterSec > 0 && retryAfterSec <= 15
           ? retryAfterSec * 1000
           : 1100 * Math.pow(2, attempt) + Math.round(Math.random() * 400);
+      const baseDelay = Math.min(rawDelay, Math.max(150, retryDeadlineAt - Date.now()));
 
       onStatus(
         `Server ${targetModel} padat (${upstream.status}). Mencoba ulang (${attempt + 1}/${maxAttempts - 1}) dalam ${(baseDelay / 1000).toFixed(1)}s...`
@@ -1914,6 +1998,9 @@ export async function runResilientGeminiChat({
     dirtyPaths: new Set(Array.isArray(workspaceSnapshot?.dirtyPaths) ? workspaceSnapshot.dirtyPaths : []),
     deletedPaths: new Set(Array.isArray(workspaceSnapshot?.deletedPaths) ? workspaceSnapshot.deletedPaths : []),
     clarificationEmitted: false,
+    verifiedSandboxId: '',
+    toolboxBaseUrl: undefined,
+    vmSyncUnavailable: false,
   };
   const projectSection = buildProjectSystemSection(githubProject);
   const daytonaSkillHint = isEmergentMode && daytonaConfig
@@ -2005,7 +2092,11 @@ export async function runResilientGeminiChat({
     if (typeof name === 'string' && (name.startsWith('emergent_') || name.startsWith('workspace_'))) {
       return String(a.path || a.taskId || a.title || 'workspace');
     }
-    if (name === 'github_read_file') return String(a.path || '');
+    if (name === 'github_read_file') {
+      const p = String(a.path || '');
+      const rng = a.startLine || a.endLine ? `:${a.startLine ?? 1}-${a.endLine ?? 'end'}` : '';
+      return p + rng;
+    }
     if (name === 'github_search_code') return String(a.query || '');
     return String(a.prefix || 'root');
   };
@@ -2032,14 +2123,26 @@ export async function runResilientGeminiChat({
   const completedToolSignatureSet = new Set();
   const readOnlyToolCache = new Map();
 
+  const matchesReadKey = (key, prefix, targetPath, invalidateAllReads) => {
+    if (!key.startsWith(prefix)) return false;
+    if (invalidateAllReads) return true;
+    if (!targetPath) return false;
+    const rest = key.slice(prefix.length);
+    return (
+      rest === targetPath ||
+      rest.startsWith(`${targetPath}#`) ||
+      rest.startsWith(`${targetPath}:`)
+    );
+  };
+
   const invalidateWorkspaceCaches = (mutatedPath = '', invalidateAllReads = false) => {
     const normMutated = normWsPath(mutatedPath);
     for (const key of Array.from(completedToolSignatureSet)) {
       if (
         key.startsWith('workspace_search::') ||
         key.startsWith('workspace_list_files::') ||
-        (key.startsWith('workspace_read_file::') &&
-          (invalidateAllReads || (normMutated && key.startsWith(`workspace_read_file::${normMutated}`))))
+        matchesReadKey(key, 'workspace_read_file::', normMutated, invalidateAllReads) ||
+        matchesReadKey(key, 'github_read_file::', normMutated, invalidateAllReads)
       ) {
         completedToolSignatureSet.delete(key);
       }
@@ -2048,8 +2151,8 @@ export async function runResilientGeminiChat({
       if (
         key.startsWith('workspace_search::') ||
         key.startsWith('workspace_list_files::') ||
-        (key.startsWith('workspace_read_file::') &&
-          (invalidateAllReads || (normMutated && key.startsWith(`workspace_read_file::${normMutated}`))))
+        matchesReadKey(key, 'workspace_read_file::', normMutated, invalidateAllReads) ||
+        matchesReadKey(key, 'github_read_file::', normMutated, invalidateAllReads)
       ) {
         readOnlyToolCache.delete(key);
       }
@@ -2065,28 +2168,47 @@ export async function runResilientGeminiChat({
     const partialThought =
       typeof continueFrom.partialThought === 'string' ? continueFrom.partialThought : '';
 
-    if (prevTools.length > 0) {
-      for (const item of prevTools) {
-        if (!item) continue;
-        if (MUTATING_WORKSPACE_TOOLS.has(item.name)) {
-          const isBroadMutation = item.name === 'sandbox_clone_github' || item.name === 'sandbox_run_command';
-          invalidateWorkspaceCaches(item.argsSummary || '', isBroadMutation);
-          continue;
-        }
-        if (item.status === 'done' && READ_ONLY_DEDUP_TOOLS.has(item.name)) {
-          completedToolSignatureSet.add(`${item.name}::${item.argsSummary || ''}`);
-        }
+    for (const item of prevTools) {
+      if (!item) continue;
+      if (MUTATING_WORKSPACE_TOOLS.has(item.name)) {
+        const isBroadMutation = item.name === 'sandbox_clone_github' || item.name === 'sandbox_run_command';
+        invalidateWorkspaceCaches(item.argsSummary || '', isBroadMutation);
+        continue;
       }
+      if (item.status === 'done' && READ_ONLY_DEDUP_TOOLS.has(item.name)) {
+        completedToolSignatureSet.add(`${item.name}::${item.argsSummary || ''}`);
+      }
+    }
+
+    const appendCheckpointPair = (modelText, userText) => {
+      if (workingContents.length > 0 && workingContents[workingContents.length - 1].role === 'model') {
+        workingContents[workingContents.length - 1].parts.push({ text: `\n\n${modelText}` });
+      } else {
+        workingContents.push({ role: 'model', parts: [{ text: modelText }] });
+      }
+      workingContents.push({ role: 'user', parts: [{ text: userText }] });
+    };
+
+    const hasCheckpointContext =
+      prevTools.length > 0 ||
+      (partialContent.trim().length === 0 &&
+        (partialThought.trim().length > 0 ||
+          Boolean(workspaceState.plan) ||
+          Object.keys(workspaceState.files).length > 0));
+
+    if (hasCheckpointContext) {
       const recentPrevTools = prevTools.length > 60 ? prevTools.slice(-60) : prevTools;
       const omittedCount = prevTools.length - recentPrevTools.length;
       const toolSummaryLines =
-        (omittedCount > 0 ? `... (${omittedCount} langkah awal diringkas)\n` : '') +
-        recentPrevTools
-          .map(
-            (item, i) =>
-              `${omittedCount + i + 1}. [${item.status || 'done'}] ${item.name}(${item.argsSummary || ''})${item.resultSummary ? ` -> ${item.resultSummary}` : ''}`
-          )
-          .join('\n');
+        recentPrevTools.length > 0
+          ? (omittedCount > 0 ? `... (${omittedCount} langkah awal diringkas)\n` : '') +
+            recentPrevTools
+              .map(
+                (item, i) =>
+                  `${omittedCount + i + 1}. [${item.status || 'done'}] ${item.name}(${item.argsSummary || ''})${item.resultSummary ? ` -> ${item.resultSummary}` : ''}`
+              )
+              .join('\n')
+          : '(Belum ada tool selesai sebelum stream terputus)';
 
       const wsPlanCheckpoint =
         isEmergentMode && workspaceState.plan
@@ -2098,39 +2220,20 @@ export async function runResilientGeminiChat({
           ? `\n\nFile yang SUDAH ada di workspace (${Object.keys(workspaceState.files).length} file):\n` +
             Object.keys(workspaceState.files).sort().slice(0, 80).join(', ')
           : '';
-      workingContents.push({
-        role: 'model',
-        parts: [
-          {
-            text: `[Checkpoint State Sebelumnya — JANGAN DIULANG]\nTool yang sudah dieksekusi:\n${toolSummaryLines}${wsPlanCheckpoint}${wsFilesCheckpoint}${partialThought ? `\n\nRingkasan analisis sebelumnya:\n${partialThought.slice(-1800)}` : ''}`,
-          },
-        ],
-      });
-      workingContents.push({
-        role: 'user',
-        parts: [
-          {
-            text: partialContent
-              ? 'Langkah tool di atas SUDAH selesai pada sesi sebelumnya. JANGAN mengulangi pemanggilan tool yang sudah sukses di atas. Lanjutkan dari state terakhir.'
-              : 'Langkah tool di atas SUDAH dijalankan sebelumnya sebelum koneksi terputus. JANGAN mengulangi pembacaan file/tool yang sama kecuali ada file baru yang belum dibaca; segera lanjutkan ke langkah berikutnya atau langsung tulis jawaban lengkap.',
-          },
-        ],
-      });
+
+      appendCheckpointPair(
+        `[Checkpoint State Sebelumnya — JANGAN DIULANG]\nTool yang sudah dieksekusi:\n${toolSummaryLines}${wsPlanCheckpoint}${wsFilesCheckpoint}${partialThought ? `\n\nRingkasan analisis sebelumnya:\n${partialThought.slice(-1800)}` : ''}`,
+        partialContent
+          ? 'Langkah tool di atas SUDAH selesai pada sesi sebelumnya. JANGAN mengulangi pemanggilan tool yang sudah sukses di atas. Lanjutkan dari state terakhir.'
+          : 'Analisis dan state di atas sudah dilakukan sebelum koneksi terputus. JANGAN mengulang fase berpikir panjang atau membaca ulang file yang sama dari awal; segera eksekusi langkah build/tool berikutnya yang tersisa atau langsung tulis jawaban lengkap.'
+      );
     }
 
     if (partialContent.trim().length > 0) {
-      workingContents.push({
-        role: 'model',
-        parts: [{ text: partialContent }],
-      });
-      workingContents.push({
-        role: 'user',
-        parts: [
-          {
-            text: 'Stream sebelumnya terputus di tengah jalan. Lanjutkan jawabanmu PERSIS dari karakter/kalimat terakhir di atas tanpa mengulang penjelasan atau kode yang sudah tertulis.',
-          },
-        ],
-      });
+      appendCheckpointPair(
+        partialContent,
+        'Stream sebelumnya terputus di tengah jalan. Lanjutkan jawabanmu PERSIS dari karakter/kalimat terakhir di atas tanpa mengulang penjelasan atau kode yang sudah tertulis.'
+      );
     }
   }
   let activeModel = model;
@@ -2141,6 +2244,8 @@ export async function runResilientGeminiChat({
   const MAX_TOOL_ROUNDS = isDeviceMode ? 24 : isEmergentMode ? 28 : hasGitHubTools ? 6 : 1;
   const MAX_TOTAL_TOOL_CALLS = isDeviceMode ? 48 : isEmergentMode ? 80 : 24;
   const MAX_SEARCH_CALLS = 20;
+  const MAX_RUN_TOOL_PHASE_MS = 180_000;
+  const runStartedAt = Date.now();
   let totalToolCallsExecuted = 0;
   let searchCallsExecuted = 0;
   let hitRoundLimit = false;
@@ -2149,7 +2254,8 @@ export async function runResilientGeminiChat({
     const allowToolsThisRound =
       hasAnyTools &&
       round < MAX_TOOL_ROUNDS - 1 &&
-      totalToolCallsExecuted < MAX_TOTAL_TOOL_CALLS;
+      totalToolCallsExecuted < MAX_TOTAL_TOOL_CALLS &&
+      Date.now() - runStartedAt < MAX_RUN_TOOL_PHASE_MS;
     const isFinalSynthesisRound = hasAnyTools && !allowToolsThisRound;
 
     const failedKeysThisRound = new Set();
@@ -2188,6 +2294,10 @@ export async function runResilientGeminiChat({
       const sendWithSearch = Boolean(enableGoogleSearch) && !isEmergentMode && !isDeviceMode;
       const sendWithUrl = Boolean(enableUrlContext) && promptHasUrl && !isEmergentMode && !isDeviceMode;
 
+      const primaryWallMs =
+        autoFallbackOnOverload && fallbackModel && fallbackModel !== activeModel
+          ? 38_000
+          : 58_000;
       let result = await fetchGeminiWithRotationAndRetry({
         targetModel: activeModel,
         apiKeys,
@@ -2202,6 +2312,7 @@ export async function runResilientGeminiChat({
         withGoogleSearch: sendWithSearch,
         withUrlContext: sendWithUrl,
         toolMode: currentToolMode,
+        maxRetryWallMs: primaryWallMs,
         signal,
         onStatus: (message) => sendEvent('status', { message }),
         onInfo: (message) => sendEvent('info', { message }),
@@ -2316,6 +2427,29 @@ export async function runResilientGeminiChat({
           sendEvent('status', {
             message: `${errMsg} Mencoba ulang otomatis dengan key lain...`,
           });
+          if (
+            roundOutcome.thoughtText &&
+            roundOutcome.thoughtText.trim().length > 400 &&
+            workingContents.length > 0 &&
+            workingContents[workingContents.length - 1].role === 'user'
+          ) {
+            workingContents.push({
+              role: 'model',
+              parts: [
+                {
+                  text: `[Ringkasan analisis parsial sebelum koneksi terputus]\n${roundOutcome.thoughtText.trim().slice(-1500)}`,
+                },
+              ],
+            });
+            workingContents.push({
+              role: 'user',
+              parts: [
+                {
+                  text: 'Lanjutkan langsung ke eksekusi langkah berikutnya atau tulis jawaban lengkap berdasarkan analisis parsial di atas tanpa mengulang proses berpikir dari awal.',
+                },
+              ],
+            });
+          }
           if (
             recoveryAttempt === 1 &&
             autoFallbackOnOverload &&
@@ -2469,12 +2603,13 @@ export async function runResilientGeminiChat({
         }
 
         const sig = buildCanonicalToolSig(fc.name, fc.args, argsSummary);
+        const summaryKey = `${fc.name}::${argsSummary}`;
         const isReadOnlyDedup = READ_ONLY_DEDUP_TOOLS.has(fc.name);
         const shouldSkipCached =
           !isSandboxTool &&
           !isDeviceTool &&
           isReadOnlyDedup &&
-          completedToolSignatureSet.has(sig);
+          (completedToolSignatureSet.has(sig) || completedToolSignatureSet.has(summaryKey));
 
         let toolOutcome;
         if (shouldSkipCached) {

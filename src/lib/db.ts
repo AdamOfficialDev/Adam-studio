@@ -20,6 +20,44 @@ export const db = new AdamStudioDB();
 // Cache referensi terakhir agar hanya sesi yang benar-benar berubah yang ditulis ke IndexedDB
 const lastSyncedRefs = new Map<string, Conversation>();
 
+function sanitizeLoadedConversations(conversations: Conversation[]): {
+  cleaned: Conversation[];
+  changed: boolean;
+} {
+  let changed = false;
+  const cleaned = conversations.map((conv) => {
+    let convChanged = false;
+    const nextMessages = conv.messages.map((msg) => {
+      const hasRunningTools = Boolean(
+        msg.toolEvents?.some((t) => t.status === 'running')
+      );
+      if (!msg.isStreaming && !msg.statusText && !hasRunningTools) {
+        return msg;
+      }
+      convChanged = true;
+      changed = true;
+      return {
+        ...msg,
+        isStreaming: false,
+        statusText: undefined,
+        stopped: msg.error ? msg.stopped : true,
+        toolEvents: msg.toolEvents?.map((t) =>
+          t.status === 'running'
+            ? {
+                ...t,
+                status: 'error' as const,
+                resultSummary: t.resultSummary || 'Terputus sebelum selesai',
+              }
+            : t
+        ),
+      };
+    });
+    return convChanged ? { ...conv, messages: nextMessages } : conv;
+  });
+
+  return { cleaned, changed };
+}
+
 export async function hydrateConversationsWithMigration(): Promise<Conversation[]> {
   try {
     const alreadyMigrated = localStorage.getItem(MIGRATION_FLAG_KEY) === '1';
@@ -41,7 +79,11 @@ export async function hydrateConversationsWithMigration(): Promise<Conversation[
       }
     }
 
-    const finalList = await db.conversations.orderBy('updatedAt').reverse().toArray();
+    const rawList = await db.conversations.orderBy('updatedAt').reverse().toArray();
+    const { cleaned: finalList, changed } = sanitizeLoadedConversations(rawList);
+    if (changed) {
+      await db.conversations.bulkPut(finalList).catch(() => {});
+    }
     lastSyncedRefs.clear();
     for (const conv of finalList) {
       lastSyncedRefs.set(conv.id, conv);
@@ -49,7 +91,7 @@ export async function hydrateConversationsWithMigration(): Promise<Conversation[
     return finalList;
   } catch {
     // Fallback aman ke localStorage jika browser memblokir IndexedDB (mis. private mode ketat)
-    return loadConversations();
+    return sanitizeLoadedConversations(loadConversations()).cleaned;
   }
 }
 

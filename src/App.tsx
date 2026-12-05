@@ -483,7 +483,15 @@ export default function App() {
                         ...m,
                         content: current.content,
                         thought: current.thought || m.thought,
-                        toolEvents: current.toolEvents,
+                        toolEvents: current.toolEvents?.map((t) =>
+                          t.status === 'running'
+                            ? {
+                                ...t,
+                                status: 'error' as const,
+                                resultSummary: t.resultSummary || 'Dihentikan oleh pengguna',
+                              }
+                            : t
+                        ),
                         statusText: undefined,
                         ...(current.clarification ? { clarification: current.clarification } : {}),
                         ...(current.plan ? { plan: current.plan } : {}),
@@ -722,8 +730,17 @@ export default function App() {
         ? 'Melanjutkan dari state terakhir...'
         : undefined;
       let accTools: ToolTraceItem[] = continueMessage?.toolEvents
-        ? [...continueMessage.toolEvents]
+        ? continueMessage.toolEvents.map((t) =>
+            t.status === 'running'
+              ? {
+                  ...t,
+                  status: 'error' as const,
+                  resultSummary: t.resultSummary || 'Terputus sebelum selesai',
+                }
+              : t
+          )
         : [];
+      let settledInConversations = false;
       let accUsage: TokenUsage | undefined = continueMessage?.usage;
       let accGrounding: GroundingMetadataInfo | undefined = continueMessage?.grounding;
       let accClarification: EmergentClarification | undefined = undefined;
@@ -877,7 +894,7 @@ export default function App() {
             ? effectiveHistory.slice(-settings.maxHistoryMessages)
             : effectiveHistory;
         let activeGithubProject = githubProject;
-        if (activeGithubProject && !settings.demoMode) {
+        if (activeGithubProject && !settings.demoMode && !continueMessage) {
           currentStatus = `Mengecek commit terbaru ${activeGithubProject.owner}/${activeGithubProject.repo}...`;
           commitStreamSnapshot();
           try {
@@ -1227,6 +1244,7 @@ export default function App() {
               toast.info(infoMsg);
             },
             onDone: ({ model: resolvedModel, isDemo }) => {
+              settledInConversations = true;
               setPendingDeviceApproval(null);
               if (flushTimerRef.current !== null) {
                 window.clearTimeout(flushTimerRef.current);
@@ -1273,7 +1291,19 @@ export default function App() {
                                 model: resolvedModel || m.model,
                                 content: accContent,
                                 thought: accThought || undefined,
-                                toolEvents: accTools.length > 0 ? accTools : undefined,
+                                toolEvents:
+                                  accTools.length > 0
+                                    ? accTools.map((t) =>
+                                        t.status === 'running'
+                                          ? {
+                                              ...t,
+                                              status: 'error' as const,
+                                              resultSummary:
+                                                t.resultSummary || 'Tidak menerima hasil tool',
+                                            }
+                                          : t
+                                      )
+                                    : undefined,
                                 ...(accClarification ? { clarification: accClarification } : {}),
                                 ...(accPlan ? { plan: accPlan } : {}),
                                 statusText: undefined,
@@ -1305,6 +1335,7 @@ export default function App() {
               void refreshKeyPoolSummary();
             },
             onError: (errorMessage) => {
+              settledInConversations = true;
               setPendingDeviceApproval(null);
               if (flushTimerRef.current !== null) {
                 window.clearTimeout(flushTimerRef.current);
@@ -1325,7 +1356,19 @@ export default function App() {
                                 ...m,
                                 content: accContent,
                                 thought: accThought || undefined,
-                                toolEvents: accTools.length > 0 ? accTools : undefined,
+                                toolEvents:
+                                  accTools.length > 0
+                                    ? accTools.map((t) =>
+                                        t.status === 'running'
+                                          ? {
+                                              ...t,
+                                              status: 'error' as const,
+                                              resultSummary:
+                                                t.resultSummary || 'Terputus sebelum selesai',
+                                            }
+                                          : t
+                                      )
+                                    : undefined,
                                 ...(accClarification ? { clarification: accClarification } : {}),
                                 ...(accPlan ? { plan: accPlan } : {}),
                                 statusText: undefined,
@@ -1343,6 +1386,7 @@ export default function App() {
         );
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
+        settledInConversations = true;
         const message = err instanceof Error ? err.message : 'Gagal terhubung ke server SSE.';
         toast.error(message);
         setStreamState(null);
@@ -1358,7 +1402,19 @@ export default function App() {
                           ...m,
                           content: accContent,
                           thought: accThought || undefined,
-                          toolEvents: accTools.length > 0 ? accTools : undefined,
+                          toolEvents:
+                            accTools.length > 0
+                              ? accTools.map((t) =>
+                                  t.status === 'running'
+                                    ? {
+                                        ...t,
+                                        status: 'error' as const,
+                                        resultSummary:
+                                          t.resultSummary || 'Terputus sebelum selesai',
+                                      }
+                                    : t
+                                )
+                              : undefined,
                           ...(accClarification ? { clarification: accClarification } : {}),
                           ...(accPlan ? { plan: accPlan } : {}),
                           statusText: undefined,
@@ -1372,34 +1428,55 @@ export default function App() {
           )
         );
       } finally {
+        if (flushTimerRef.current !== null) {
+          window.clearTimeout(flushTimerRef.current);
+          flushTimerRef.current = null;
+        }
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
-          if (getActiveStreamSnapshot()?.msgId === assistantMessageId) {
-            setStreamState(null);
-            setConversations((prev) =>
-              prev.map((conv) =>
-                conv.id !== convId
-                  ? conv
-                  : {
-                      ...conv,
-                      messages: conv.messages.map((m) =>
-                        m.id === assistantMessageId && m.isStreaming
-                          ? {
-                              ...m,
-                              content: accContent,
-                              thought: accThought || undefined,
-                              toolEvents: accTools.length > 0 ? accTools : undefined,
-                              ...(accClarification ? { clarification: accClarification } : {}),
-                              ...(accPlan ? { plan: accPlan } : {}),
-                              statusText: undefined,
-                              isStreaming: false,
-                            }
-                          : m
-                      ),
-                    }
-              )
-            );
-          }
+        }
+        if (getActiveStreamSnapshot()?.msgId === assistantMessageId) {
+          setStreamState(null);
+        }
+        if (!settledInConversations) {
+          setConversations((prev) =>
+            prev.map((conv) =>
+              conv.id !== convId
+                ? conv
+                : {
+                    ...conv,
+                    updatedAt: Date.now(),
+                    messages: conv.messages.map((m) =>
+                      m.id === assistantMessageId && m.isStreaming
+                        ? {
+                            ...m,
+                            content: accContent,
+                            thought: accThought || undefined,
+                            toolEvents:
+                              accTools.length > 0
+                                ? accTools.map((t) =>
+                                    t.status === 'running'
+                                      ? {
+                                          ...t,
+                                          status: 'error' as const,
+                                          resultSummary:
+                                            t.resultSummary || 'Terputus sebelum selesai',
+                                        }
+                                      : t
+                                  )
+                                : m.toolEvents,
+                            statusText: undefined,
+                            ...(accClarification ? { clarification: accClarification } : {}),
+                            ...(accPlan ? { plan: accPlan } : {}),
+                            usage: accUsage ?? m.usage,
+                            isStreaming: false,
+                            stopped: m.stopped ?? true,
+                          }
+                        : m
+                    ),
+                  }
+            )
+          );
         }
       }
     },
@@ -1541,7 +1618,19 @@ export default function App() {
     if (baseMessages.length === 0) return;
 
     const targetModel = lastMsg.model || activeConversation.model;
-    const resumableSnapshot: ChatMessageType = { ...lastMsg };
+    const sanitizedToolEvents = lastMsg.toolEvents?.map((t) =>
+      t.status === 'running'
+        ? {
+            ...t,
+            status: 'error' as const,
+            resultSummary: t.resultSummary || 'Terputus sebelum selesai',
+          }
+        : t
+    );
+    const resumableSnapshot: ChatMessageType = {
+      ...lastMsg,
+      ...(sanitizedToolEvents ? { toolEvents: sanitizedToolEvents } : {}),
+    };
 
     setConversations((prev) =>
       prev.map((conv) =>
@@ -1554,6 +1643,7 @@ export default function App() {
                 m.id === lastMsg.id
                   ? {
                       ...m,
+                      ...(sanitizedToolEvents ? { toolEvents: sanitizedToolEvents } : {}),
                       error: undefined,
                       stopped: undefined,
                       isStreaming: true,

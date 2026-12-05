@@ -138,6 +138,7 @@ export const ChatMessage = memo(function ChatMessage({
   const hasResumableState = Boolean(
     message.content?.trim() ||
       message.thought?.trim() ||
+      message.plan ||
       (message.toolEvents && message.toolEvents.length > 0)
   );
   const isIncomplete = Boolean(message.error || message.stopped);
