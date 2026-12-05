@@ -97,6 +97,9 @@ export interface ToolTraceItem {
   argsSummary: string;
   status: 'running' | 'done' | 'error';
   resultSummary?: string;
+  startedAt?: number;
+  durationMs?: number;
+  cached?: boolean;
 }
 
 export interface GitHubProjectFile {

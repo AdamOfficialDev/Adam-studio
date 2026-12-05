@@ -1151,21 +1151,29 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
         }
       }
       if (workspaceState.plan) {
-        const hadFailed = Array.isArray(workspaceState.plan.tasks)
-          ? workspaceState.plan.tasks.some((t) => t.status === 'failed')
-          : false;
-        const nextTasks = Array.isArray(workspaceState.plan.tasks)
-          ? workspaceState.plan.tasks.map((t) => {
-              if (issues.length === 0) {
-                return t.status === 'failed' ? t : { ...t, status: 'completed' };
-              }
-              return t;
-            })
-          : [];
+        const rawTasks = Array.isArray(workspaceState.plan.tasks) ? workspaceState.plan.tasks : [];
+        const hasPending = rawTasks.some((t) => t.status === 'pending');
+        const nextTasks = rawTasks.map((t) => {
+          if (issues.length === 0 && t.status === 'in_progress' && !hasPending) {
+            return { ...t, status: 'completed' };
+          }
+          return t;
+        });
+        const hadFailed = nextTasks.some((t) => t.status === 'failed');
+        const allCompleted = nextTasks.length > 0 && nextTasks.every((t) => t.status === 'completed');
         workspaceState.plan = {
           ...workspaceState.plan,
           tasks: nextTasks,
-          status: issues.length === 0 ? (hadFailed ? 'error' : 'ready') : 'error',
+          status:
+            issues.length > 0
+              ? 'error'
+              : hadFailed
+                ? 'error'
+                : allCompleted
+                  ? 'ready'
+                  : workspaceState.plan.status === 'planning'
+                    ? 'building'
+                    : workspaceState.plan.status,
           updatedAt: Date.now(),
         };
         workspaceState.planTouchedThisTurn = true;
@@ -2090,7 +2098,7 @@ export async function runResilientGeminiChat({
     }
     if (name === 'workspace_verify_project') return 'verify';
     if (typeof name === 'string' && (name.startsWith('emergent_') || name.startsWith('workspace_'))) {
-      return String(a.path || a.taskId || a.title || 'workspace');
+      return normWsPath(a.path || '') || String(a.taskId || a.title || 'workspace');
     }
     if (name === 'github_read_file') {
       const p = String(a.path || '');
@@ -2113,7 +2121,7 @@ export async function runResilientGeminiChat({
       return `workspace_read_file::${normWsPath(a.path || '')}#${a.startLine ?? 1}-${a.endLine ?? 'end'}`;
     }
     const rangeTag =
-      name === 'github_read_file' && (a.startLine || a.endLine)
+      name === 'github_read_file' && (a.startLine || a.endLine) && !argsSummary.includes(':')
         ? `#${a.startLine ?? 1}-${a.endLine ?? 'end'}`
         : '';
     return `${name}::${argsSummary}${rangeTag}`;
@@ -2248,11 +2256,13 @@ export async function runResilientGeminiChat({
   const runStartedAt = Date.now();
   let totalToolCallsExecuted = 0;
   let searchCallsExecuted = 0;
+  let cachedSkipCount = 0;
   let hitRoundLimit = false;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
     const allowToolsThisRound =
       hasAnyTools &&
+      !workspaceState.clarificationEmitted &&
       round < MAX_TOOL_ROUNDS - 1 &&
       totalToolCallsExecuted < MAX_TOTAL_TOOL_CALLS &&
       Date.now() - runStartedAt < MAX_RUN_TOOL_PHASE_MS;
@@ -2548,6 +2558,7 @@ export async function runResilientGeminiChat({
     const collectedFrames = [];
     const executeSingleToolCall = async (fc, idx) => {
         const callId = `tool-${round}-${idx}-${Date.now()}`;
+        const toolStartedAt = Date.now();
         const isWorkspaceTool =
           typeof fc.name === 'string' &&
           (fc.name.startsWith('emergent_') || fc.name.startsWith('workspace_'));
@@ -2555,53 +2566,6 @@ export async function runResilientGeminiChat({
         const isDeviceTool = typeof fc.name === 'string' && fc.name.startsWith('device_');
 
         const argsSummary = buildToolArgsSummary(fc.name, fc.args);
-
-        sendEvent('tool_call', { id: callId, name: fc.name, argsSummary, status: 'running' });
-
-        totalToolCallsExecuted += 1;
-        if (totalToolCallsExecuted > MAX_TOTAL_TOOL_CALLS) {
-          const budgetMsg = `Batas maksimal ${MAX_TOTAL_TOOL_CALLS} tool call per giliran tercapai.`;
-          sendEvent('tool_result', {
-            id: callId,
-            name: fc.name,
-            argsSummary,
-            status: 'error',
-            resultSummary: budgetMsg,
-          });
-          return {
-            functionResponse: {
-              name: fc.name,
-              response: {
-                error: `${budgetMsg} Hentikan eksplorasi/pemanggilan tool tambahan dan segera selesaikan tugas atau tulis ringkasan akhir.`,
-                budgetExhausted: true,
-              },
-            },
-          };
-        }
-
-        if (fc.name === 'workspace_search' || fc.name === 'github_search_code') {
-          searchCallsExecuted += 1;
-          if (searchCallsExecuted > MAX_SEARCH_CALLS) {
-            const searchBudgetMsg = `Batas maksimal ${MAX_SEARCH_CALLS} pencarian per giliran tercapai.`;
-            sendEvent('tool_result', {
-              id: callId,
-              name: fc.name,
-              argsSummary,
-              status: 'error',
-              resultSummary: searchBudgetMsg,
-            });
-            return {
-              functionResponse: {
-                name: fc.name,
-                response: {
-                  error: `${searchBudgetMsg} Gunakan daftar file dari workspace_list_files atau topFiles hasil sebelumnya, lalu baca/edit file target secara langsung.`,
-                  searchBudgetExhausted: true,
-                },
-              },
-            };
-          }
-        }
-
         const sig = buildCanonicalToolSig(fc.name, fc.args, argsSummary);
         const summaryKey = `${fc.name}::${argsSummary}`;
         const isReadOnlyDedup = READ_ONLY_DEDUP_TOOLS.has(fc.name);
@@ -2611,57 +2575,138 @@ export async function runResilientGeminiChat({
           isReadOnlyDedup &&
           (completedToolSignatureSet.has(sig) || completedToolSignatureSet.has(summaryKey));
 
+        sendEvent('tool_call', {
+          id: callId,
+          name: fc.name,
+          argsSummary,
+          status: 'running',
+          startedAt: toolStartedAt,
+        });
+
         let toolOutcome;
         if (shouldSkipCached) {
+          cachedSkipCount += 1;
+          if (cachedSkipCount > 12) {
+            const dupErr = 'Terlalu banyak pemanggilan tool identik berulang; hentikan eksplorasi dan lanjutkan ke implementasi/jawaban.';
+            sendEvent('tool_result', {
+              id: callId,
+              name: fc.name,
+              argsSummary,
+              status: 'error',
+              resultSummary: dupErr,
+              durationMs: Math.max(1, Date.now() - toolStartedAt),
+              cached: true,
+            });
+            return {
+              functionResponse: {
+                name: fc.name,
+                response: { error: dupErr, duplicateLoopStop: true },
+              },
+            };
+          }
           const cached = readOnlyToolCache.get(sig);
           toolOutcome = {
             ok: true,
-            summary: cached ? `Cached: ${cached.summary}` : 'Skipped (sudah dijalankan sebelumnya)',
+            cached: true,
+            summary: cached ? `Cached: ${cached.summary}` : 'Sudah dibaca di langkah sebelumnya',
             response: {
               alreadyExecuted: true,
               note: `Tool ${fc.name}(${argsSummary}) sudah dijalankan dengan argumen identik sebelumnya. Jangan panggil ulang dengan parameter sama; gunakan data yang sudah ada atau lanjutkan ke langkah berikutnya.`,
               ...(cached?.compactResponse ? { cachedSummary: cached.compactResponse } : {}),
             },
           };
-        } else if (isDeviceTool) {
-          toolOutcome = await executeDeviceAgentTool({
-            name: fc.name,
-            args: fc.args || {},
-            deviceId,
-            approvalMode: deviceApprovalMode,
-            sendEvent,
-            signal,
-          });
-        } else if (isSandboxTool) {
-          toolOutcome = await executeDaytonaAgentTool({
-            githubProject,
-            githubToken,
-            name: fc.name,
-            args: fc.args || {},
-            workspaceState,
-            daytonaConfig,
-            sendEvent,
-            signal,
-          });
-        } else if (isWorkspaceTool) {
-          toolOutcome = await executeWorkspaceTool({
-            name: fc.name,
-            args: fc.args || {},
-            workspaceState,
-            sendEvent,
-            daytonaConfig,
-            githubProject,
-            githubToken,
-            signal,
-          });
         } else {
-          toolOutcome = await executeGitHubTool({
-            name: fc.name,
-            args: fc.args,
-            githubProject,
-            githubToken,
-            signal,
-          });
+          totalToolCallsExecuted += 1;
+          if (totalToolCallsExecuted > MAX_TOTAL_TOOL_CALLS) {
+            const budgetMsg = `Batas maksimal ${MAX_TOTAL_TOOL_CALLS} tool call per giliran tercapai.`;
+            sendEvent('tool_result', {
+              id: callId,
+              name: fc.name,
+              argsSummary,
+              status: 'error',
+              resultSummary: budgetMsg,
+              durationMs: Math.max(1, Date.now() - toolStartedAt),
+            });
+            return {
+              functionResponse: {
+                name: fc.name,
+                response: {
+                  error: `${budgetMsg} Hentikan eksplorasi/pemanggilan tool tambahan dan segera selesaikan tugas atau tulis ringkasan akhir.`,
+                  budgetExhausted: true,
+                },
+              },
+            };
+          }
+
+          if (fc.name === 'workspace_search' || fc.name === 'github_search_code') {
+            searchCallsExecuted += 1;
+            if (searchCallsExecuted > MAX_SEARCH_CALLS) {
+              const searchBudgetMsg = `Batas maksimal ${MAX_SEARCH_CALLS} pencarian per giliran tercapai.`;
+              sendEvent('tool_result', {
+                id: callId,
+                name: fc.name,
+                argsSummary,
+                status: 'error',
+                resultSummary: searchBudgetMsg,
+                durationMs: Math.max(1, Date.now() - toolStartedAt),
+              });
+              return {
+                functionResponse: {
+                  name: fc.name,
+                  response: {
+                    error: `${searchBudgetMsg} Gunakan daftar file dari workspace_list_files atau topFiles hasil sebelumnya, lalu baca/edit file target secara langsung.`,
+                    searchBudgetExhausted: true,
+                  },
+                },
+              };
+            }
+          }
+
+          if (isDeviceTool) {
+            toolOutcome = await executeDeviceAgentTool({
+              name: fc.name,
+              args: fc.args || {},
+              deviceId,
+              approvalMode: deviceApprovalMode,
+              sendEvent,
+              signal,
+            });
+          } else if (isSandboxTool) {
+            toolOutcome = await executeDaytonaAgentTool({
+              githubProject,
+              githubToken,
+              name: fc.name,
+              args: fc.args || {},
+              workspaceState,
+              daytonaConfig,
+              sendEvent,
+              signal,
+            });
+          } else if (isWorkspaceTool) {
+            toolOutcome = await executeWorkspaceTool({
+              name: fc.name,
+              args: fc.args || {},
+              workspaceState,
+              sendEvent,
+              daytonaConfig,
+              githubProject,
+              githubToken,
+              signal,
+            });
+          } else {
+            try {
+              toolOutcome = await executeGitHubTool({
+                name: fc.name,
+                args: fc.args,
+                githubProject,
+                githubToken,
+                signal,
+              });
+            } catch (ghErr) {
+              const ghMsg = ghErr instanceof Error ? ghErr.message : String(ghErr);
+              toolOutcome = { ok: false, summary: ghMsg, response: { error: ghMsg } };
+            }
+          }
         }
 
         if (toolOutcome.ok && !shouldSkipCached) {
@@ -2705,6 +2750,8 @@ export async function runResilientGeminiChat({
           argsSummary,
           status: toolOutcome.ok ? 'done' : 'error',
           resultSummary: toolOutcome.summary,
+          durationMs: Math.max(1, Date.now() - toolStartedAt),
+          ...(toolOutcome.cached ? { cached: true } : {}),
         });
 
         return {
@@ -2729,7 +2776,20 @@ export async function runResilientGeminiChat({
     if (hasSequentialStateTools) {
       functionResponseParts = [];
       for (let idx = 0; idx < roundOutcome.functionCalls.length; idx++) {
-        functionResponseParts.push(await executeSingleToolCall(roundOutcome.functionCalls[idx], idx));
+        const fcItem = roundOutcome.functionCalls[idx];
+        if (workspaceState.clarificationEmitted) {
+          functionResponseParts.push({
+            functionResponse: {
+              name: fcItem.name,
+              response: {
+                skipped: true,
+                reason: 'Kartu klarifikasi sudah ditampilkan; tunggu pilihan pengguna.',
+              },
+            },
+          });
+          continue;
+        }
+        functionResponseParts.push(await executeSingleToolCall(fcItem, idx));
       }
     } else {
       functionResponseParts = await Promise.all(

@@ -741,6 +741,7 @@ export default function App() {
           )
         : [];
       let settledInConversations = false;
+      let lastToolPersistAt = 0;
       let accUsage: TokenUsage | undefined = continueMessage?.usage;
       let accGrounding: GroundingMetadataInfo | undefined = continueMessage?.grounding;
       let accClarification: EmergentClarification | undefined = undefined;
@@ -1095,6 +1096,9 @@ export default function App() {
                     : {
                         ...conv,
                         workspace: updateWorkspacePlan(conv.workspace, plan),
+                        messages: conv.messages.map((m) =>
+                          m.id === assistantMessageId ? { ...m, plan } : m
+                        ),
                         updatedAt: Date.now(),
                       }
                 )
@@ -1153,7 +1157,11 @@ export default function App() {
             },
             onToolCall: (item) => {
               currentStatus = undefined;
-              accTools = [...accTools, item];
+              const stamped: ToolTraceItem = {
+                ...item,
+                startedAt: item.startedAt ?? Date.now(),
+              };
+              accTools = [...accTools, stamped];
               if (item.name.startsWith('device_')) {
                 setDeviceActionLogs((prev) => [
                   ...prev.slice(-49),
@@ -1169,7 +1177,17 @@ export default function App() {
               commitStreamSnapshot();
             },
             onToolResult: (item) => {
-              accTools = accTools.map((t) => (t.id === item.id ? item : t));
+              const nowMs = Date.now();
+              accTools = accTools.map((t) => {
+                if (t.id !== item.id) return t;
+                const durationMs =
+                  typeof item.durationMs === 'number'
+                    ? item.durationMs
+                    : t.startedAt
+                      ? Math.max(1, nowMs - t.startedAt)
+                      : undefined;
+                return { ...t, ...item, durationMs };
+              });
               if (item.name.startsWith('device_')) {
                 accDeviceApproval = null;
                 setPendingDeviceApproval(null);
@@ -1186,6 +1204,29 @@ export default function App() {
                 );
               }
               commitStreamSnapshot();
+              if (nowMs - lastToolPersistAt >= 1500) {
+                lastToolPersistAt = nowMs;
+                const snapshotTools = [...accTools];
+                const snapshotPlan = accPlan;
+                setConversations((prev) =>
+                  prev.map((conv) =>
+                    conv.id !== convId
+                      ? conv
+                      : {
+                          ...conv,
+                          messages: conv.messages.map((m) =>
+                            m.id === assistantMessageId
+                              ? {
+                                  ...m,
+                                  toolEvents: snapshotTools,
+                                  ...(snapshotPlan ? { plan: snapshotPlan } : {}),
+                                }
+                              : m
+                          ),
+                        }
+                  )
+                );
+              }
             },
             onStatus: (statusMessage) => {
               currentStatus = statusMessage;
