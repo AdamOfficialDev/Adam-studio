@@ -54,7 +54,7 @@ export interface StreamHandlers {
   onDeviceApproval?: (approval: DeviceApprovalRequest) => void;
   onStatus?: (message: string) => void;
   onInfo?: (message: string) => void;
-  onDone: (meta: { model: string; finishReason?: string; isDemo?: boolean }) => void;
+  onDone: (meta: { model: string; finishReason?: string; isDemo?: boolean; needsAutoContinue?: boolean; continueReason?: string }) => void;
   onError: (message: string) => void;
 }
 
@@ -545,6 +545,8 @@ export async function streamChatCompletion(
         model: String(parsed.model ?? payload.model),
         finishReason: typeof parsed.finishReason === 'string' ? parsed.finishReason : undefined,
         isDemo: Boolean(parsed.isDemo),
+        needsAutoContinue: Boolean(parsed.needsAutoContinue),
+        continueReason: typeof parsed.continueReason === 'string' ? parsed.continueReason : undefined,
       });
     } else if (eventName === 'error') {
       receivedTerminalEvent = true;

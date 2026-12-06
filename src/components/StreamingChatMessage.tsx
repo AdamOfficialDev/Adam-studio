@@ -10,6 +10,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useMessageStreamOverride } from '@/lib/streamStore';
+import { cn } from '@/lib/utils';
 import type { ArtifactItem, ChatMessage as ChatMessageType } from '@/types/chat';
 
 interface StreamingChatMessageProps {
@@ -86,6 +87,48 @@ function splitStreamingContent(content: string): {
   }
 
   return { frozenPrefix: '', activeTail: content, openFenceLang: null, openFenceCode: '' };
+}
+
+function SegmentProgressBadge({
+  segmentIndex = 1,
+  maxSegments = 8,
+  totalToolCount = 0,
+  isAutoContinuing = false,
+}: {
+  segmentIndex?: number;
+  maxSegments?: number;
+  totalToolCount?: number;
+  isAutoContinuing?: boolean;
+}) {
+  if (segmentIndex <= 1 && !isAutoContinuing && totalToolCount < 10) {
+    return null;
+  }
+
+  return (
+    <span
+      role="status"
+      aria-live="polite"
+      className={cn(
+        'inline-flex flex-wrap items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-medium tabular-nums transition-colors',
+        isAutoContinuing
+          ? 'border-primary/40 bg-primary/15 text-primary'
+          : 'border-border/70 bg-muted/60 text-muted-foreground'
+      )}
+    >
+      <Activity className={cn('h-2.5 w-2.5 shrink-0', isAutoContinuing && 'animate-pulse')} />
+      <span>
+        Segmen {segmentIndex}/{maxSegments}
+      </span>
+      <span aria-hidden="true" className="opacity-50">•</span>
+      <span>{totalToolCount} tools</span>
+      {isAutoContinuing && (
+        <>
+          <span aria-hidden="true" className="opacity-50">•</span>
+          <span className="text-primary">Melanjutkan otomatis...</span>
+        </>
+      )}
+    </span>
+  );
 }
 
 export const StreamingChatMessage = memo(function StreamingChatMessage({
@@ -198,6 +241,13 @@ export const StreamingChatMessage = memo(function StreamingChatMessage({
               {override.tps} tok/s
             </Badge>
           )}
+
+          <SegmentProgressBadge
+            segmentIndex={override.segmentIndex}
+            maxSegments={override.maxSegments}
+            totalToolCount={override.totalToolCount ?? override.toolEvents?.length ?? 0}
+            isAutoContinuing={override.isAutoContinuing}
+          />
         </div>
 
         <ThinkingCard

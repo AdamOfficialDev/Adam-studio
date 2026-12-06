@@ -66,6 +66,7 @@ import { playCompletionChime } from '@/lib/sound';
 import { streamChatCompletion } from '@/lib/sse';
 import {
   hydrateConversationsWithMigration,
+  saveSegmentCheckpointToIdb,
   syncConversationsToIdb,
 } from '@/lib/db';
 import {
@@ -742,12 +743,19 @@ export default function App() {
         : [];
       let settledInConversations = false;
       let lastToolPersistAt = 0;
+      const MAX_AUTO_CONTINUE_SEGMENTS = 8;
+      let currentSegment = 1;
+      let isAutoContinuing = false;
       let accUsage: TokenUsage | undefined = continueMessage?.usage;
       let accGrounding: GroundingMetadataInfo | undefined = continueMessage?.grounding;
       let accClarification: EmergentClarification | undefined = undefined;
       let accPlan: EmergentPlan | undefined = continueMessage?.plan;
       let accDeviceApproval: DeviceApprovalRequest | null = null;
       let chunkCount = 0;
+
+      let liveWorkspace: VirtualWorkspace | undefined = workspace
+        ? { ...workspace, files: { ...workspace.files } }
+        : undefined;
 
       const continueFrom = continueMessage
         ? {
@@ -775,6 +783,10 @@ export default function App() {
         clarification: accClarification,
         plan: accPlan,
         deviceApproval: accDeviceApproval,
+        segmentIndex: currentSegment,
+        maxSegments: MAX_AUTO_CONTINUE_SEGMENTS,
+        totalToolCount: accTools.length,
+        isAutoContinuing,
       };
       setStreamState(initialStream);
 
@@ -797,6 +809,10 @@ export default function App() {
           clarification: accClarification,
           plan: accPlan,
           deviceApproval: accDeviceApproval,
+          segmentIndex: currentSegment,
+          maxSegments: MAX_AUTO_CONTINUE_SEGMENTS,
+          totalToolCount: accTools.length,
+          isAutoContinuing,
         };
         setStreamState(snapshot);
       };
@@ -1051,6 +1067,12 @@ export default function App() {
           }
         }
 
+        let segmentContinueFrom = continueFrom;
+        for (let segmentIndex = 0; segmentIndex < MAX_AUTO_CONTINUE_SEGMENTS; segmentIndex++) {
+          currentSegment = segmentIndex + 1;
+          isAutoContinuing = false;
+          let shouldAutoContinue = false;
+          commitStreamSnapshot();
         await streamChatCompletion(
           {
             model: modelId,
@@ -1067,7 +1089,7 @@ export default function App() {
             builderMode: builderMode || 'chat',
             deviceId: selectedDeviceId || undefined,
             deviceApprovalMode: settings.deviceApprovalMode || 'high-risk',
-            workspace,
+            workspace: liveWorkspace,
             systemInstruction: effectiveSystemInstruction,
             maxOutputTokens: settings.maxOutputTokens,
             includeThoughts: settings.includeThoughts,
@@ -1078,7 +1100,7 @@ export default function App() {
             fallbackModel: settings.fallbackModel,
             demoMode: settings.demoMode,
             apiKey: settings.apiKey,
-            continueFrom,
+            continueFrom: segmentContinueFrom,
           },
           {
             signal: controller.signal,
@@ -1087,6 +1109,7 @@ export default function App() {
               commitStreamSnapshot();
             },
             onWorkspacePlan: (plan: EmergentPlan) => {
+              liveWorkspace = updateWorkspacePlan(liveWorkspace ?? createEmptyWorkspace(), plan);
               accPlan = plan;
               commitStreamSnapshot();
               setConversations((prev) =>
@@ -1105,6 +1128,14 @@ export default function App() {
               );
             },
             onWorkspaceSandbox: (evt) => {
+              liveWorkspace = {
+                ...(liveWorkspace ?? createEmptyWorkspace()),
+                ...(evt.sandboxId ? { daytonaSandboxId: evt.sandboxId } : {}),
+                ...(evt.previewUrl !== undefined ? { daytonaPreviewUrl: evt.previewUrl } : {}),
+                ...(evt.previewToken !== undefined ? { daytonaPreviewToken: evt.previewToken } : {}),
+                ...(Array.isArray(evt.vmFileTree) ? { vmBacked: true, vmFileTree: evt.vmFileTree } : {}),
+                ...(typeof evt.vmTotalFiles === 'number' ? { vmTotalFiles: evt.vmTotalFiles } : {}),
+              };
               setConversations((prev) =>
                 prev.map((conv) => {
                   if (conv.id !== convId) return conv;
@@ -1127,6 +1158,10 @@ export default function App() {
               setWorkspaceOpen(true);
             },
             onWorkspaceFile: (evt) => {
+              liveWorkspace =
+                evt.action === 'delete'
+                  ? removeWorkspaceFile(liveWorkspace ?? createEmptyWorkspace(), evt.path)
+                  : upsertWorkspaceFile(liveWorkspace ?? createEmptyWorkspace(), evt.path, evt.content || '');
               setConversations((prev) =>
                 prev.map((conv) => {
                   if (conv.id !== convId) return conv;
@@ -1284,7 +1319,22 @@ export default function App() {
             onInfo: (infoMsg) => {
               toast.info(infoMsg);
             },
-            onDone: ({ model: resolvedModel, isDemo }) => {
+            onDone: ({ model: resolvedModel, isDemo, needsAutoContinue }) => {
+              if (
+                needsAutoContinue &&
+                segmentIndex < MAX_AUTO_CONTINUE_SEGMENTS - 1 &&
+                !controller.signal.aborted
+              ) {
+                shouldAutoContinue = true;
+                isAutoContinuing = true;
+                if (flushTimerRef.current !== null) {
+                  window.clearTimeout(flushTimerRef.current);
+                  flushTimerRef.current = null;
+                }
+                currentStatus = `Melanjutkan otomatis (segmen ${segmentIndex + 2}/${MAX_AUTO_CONTINUE_SEGMENTS})...`;
+                commitStreamSnapshot();
+                return;
+              }
               settledInConversations = true;
               setPendingDeviceApproval(null);
               if (flushTimerRef.current !== null) {
@@ -1425,6 +1475,63 @@ export default function App() {
             },
           }
         );
+          if (!shouldAutoContinue || controller.signal.aborted) break;
+          const checkpointTools = accTools.map((t) =>
+            t.status === 'running'
+              ? { ...t, status: 'done' as const, resultSummary: t.resultSummary || 'Selesai di segmen sebelumnya' }
+              : t
+          );
+          accTools = checkpointTools;
+          setConversations((prev) =>
+            prev.map((conv) =>
+              conv.id !== convId
+                ? conv
+                : {
+                    ...conv,
+                    ...(liveWorkspace ? { workspace: liveWorkspace } : {}),
+                    updatedAt: Date.now(),
+                    messages: conv.messages.map((m) =>
+                      m.id === assistantMessageId
+                        ? {
+                            ...m,
+                            content: accContent,
+                            thought: accThought || undefined,
+                            toolEvents: checkpointTools,
+                            ...(accPlan ? { plan: accPlan } : {}),
+                            ...(accClarification ? { clarification: accClarification } : {}),
+                            ...(accUsage ? { usage: accUsage } : {}),
+                            statusText: `Checkpoint segmen ${currentSegment} tersimpan...`,
+                          }
+                        : m
+                    ),
+                  }
+            )
+          );
+          await saveSegmentCheckpointToIdb({
+            convId,
+            assistantMessageId,
+            content: accContent,
+            thought: accThought || undefined,
+            toolEvents: checkpointTools,
+            plan: accPlan,
+            clarification: accClarification,
+            usage: accUsage,
+            statusText: `Checkpoint segmen ${currentSegment} tersimpan`,
+            workspace: liveWorkspace,
+          });
+          segmentContinueFrom = {
+            partialContent: accContent || undefined,
+            partialThought: accThought || undefined,
+            completedTools: checkpointTools.map((ev) => ({
+              name: ev.name,
+              argsSummary: ev.argsSummary,
+              status: ev.status,
+              resultSummary: ev.resultSummary,
+            })),
+          };
+          currentStatus = `Melanjutkan otomatis (segmen ${segmentIndex + 2}/${MAX_AUTO_CONTINUE_SEGMENTS})...`;
+          commitStreamSnapshot();
+        }
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
         settledInConversations = true;

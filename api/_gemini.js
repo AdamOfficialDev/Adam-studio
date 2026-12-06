@@ -40,7 +40,10 @@ const EMERGENT_AGENT_SKILL = [
   '   - Untuk repo GitHub existing / Daytona VM: ikuti stack & package.json repo yang ada.',
   '4. PROGRESS TRACKING: Update progres setiap task via `emergent_update_task` (in_progress -> completed).',
   '5. SELF-VERIFICATION: Sebelum menyusun balasan akhir, panggil `workspace_verify_project` (dan pada repo VM-backed dengan Daytona aktif, verifikasi dengan `sandbox_run_command` seperti `npx tsc --noEmit` atau `npm run build`).',
-  '6. FILE BESAR & RESUME: Gunakan `workspace_read_file` dengan `startLine`/`endLine` untuk file besar. Jika sesi dilanjutkan via Continue, periksa Plan Aktif dan lanjutkan task yang tersisa tanpa mengulang `emergent_set_plan` dari nol.',
+  '6. FILE BESAR & PROTOKOL EFISIENSI (WAJIB):',
+  '   - Untuk file besar (>300 baris seperti src/App.tsx atau api/_gemini.js), PANGGIL `workspace_file_outline` TERLEBIH DAHULU untuk mendapatkan peta simbol + nomor baris dalam 1 call, lalu baca blok target dengan `workspace_read_file` (rentang 400-800 baris sekaligus, JANGAN sepotong-sepotong 150 baris!).',
+  '   - Untuk membaca beberapa file sekaligus, gunakan `workspace_read_files` (hingga 6 file per 1 call).',
+  '   - Jika sesi dilanjutkan via Auto-Continue/Continue, periksa Plan Aktif dan langsung lanjutkan task/edit yang tersisa tanpa membaca ulang file yang sudah selesai diperiksa.',
   '7. FINAL REPORT & NEXT SUGGESTIONS: Jangan tulis ulang semua isi kode ke chat. Berikan ringkasan elegan fitur, arsitektur file, hasil verifikasi, dan 2-3 saran peningkatan fitur berikutnya (opsional tawarkan opsi lanjutan).',
 ].join('\n');
 
@@ -290,6 +293,41 @@ async function executeDaytonaAgentTool({ name, args, workspaceState, daytonaConf
 
 const WORKSPACE_TOOL_DECLARATIONS = [
   {
+    name: 'workspace_file_outline',
+    description: 'Mengekstrak peta simbol (export, function, const/hook, class, interface, type, fun, def, heading) beserta nomor baris dari file besar dalam 1 tool call tanpa menguras token.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        path: { type: 'STRING', description: 'Path file target di workspace/VM/GitHub' },
+        query: { type: 'STRING', description: 'Filter nama simbol opsional' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'workspace_read_files',
+    description: 'Membaca hingga 6 file sekaligus dalam 1 tool call (mendukung rentang startLine/endLine per item) untuk menghemat budget tool call pada proyek besar.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        files: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              path: { type: 'STRING' },
+              startLine: { type: 'NUMBER' },
+              endLine: { type: 'NUMBER' },
+            },
+            required: ['path'],
+          },
+          description: 'Daftar maksimal 6 file yang akan dibaca dalam satu batch',
+        },
+      },
+      required: ['files'],
+    },
+  },
+  {
     name: 'emergent_ask_clarification',
     description: 'Menampilkan kartu pertanyaan interaktif (pilihan tunggal, multi-pilih, input kustom, dan rekomendasi AI) ala emergent.sh agar user bisa menentukan fitur, gaya desain, dan spesifikasi sebelum atau sesudah build.',
     parameters: {
@@ -408,15 +446,30 @@ const WORKSPACE_TOOL_DECLARATIONS = [
   },
   {
     name: 'workspace_patch_file',
-    description: 'Mengganti blok teks tertentu pada file yang sudah ada di workspace.',
+    description:
+      'Mengedit blok tertentu pada file yang sudah ada. Untuk file besar, sangat disarankan memakai startLine + endLine (berdasarkan workspace_file_outline) agar presisi dan hemat token. Mendukung 3 mode: (1) startLine+endLine+replace langsung mengganti rentang baris; (2) startLine+endLine+search+replace membatasi search di rentang baris tersebut; (3) search+replace klasik.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        path: { type: 'STRING' },
-        search: { type: 'STRING', description: 'Teks lama persis yang akan diganti' },
-        replace: { type: 'STRING', description: 'Teks baru pengganti' },
+        path: { type: 'STRING', description: 'Path file target' },
+        startLine: {
+          type: 'INTEGER',
+          description: 'Baris awal opsional (1-based inklusif). Wajib diisi bersama endLine jika tidak memakai search.',
+        },
+        endLine: {
+          type: 'INTEGER',
+          description: 'Baris akhir opsional (1-based inklusif).',
+        },
+        search: {
+          type: 'STRING',
+          description: 'Teks lama yang akan diganti (wajib jika startLine/endLine tidak diberikan; opsional sebagai guard jika startLine/endLine diberikan).',
+        },
+        replace: {
+          type: 'STRING',
+          description: 'Teks baru pengganti (boleh string kosong "" untuk menghapus blok).',
+        },
       },
-      required: ['path', 'search', 'replace'],
+      required: ['path', 'replace'],
     },
   },
   {
@@ -733,6 +786,156 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
       };
     }
 
+    if (name === 'workspace_file_outline') {
+      const p = normWsPath(args?.path);
+      if (!p) return { ok: false, summary: 'Path kosong', response: { error: 'Path wajib diisi' } };
+      const fetched = await fetchFullWorkspaceFileContent(p, {
+        files,
+        workspaceState,
+        daytonaConfig,
+        githubProject,
+        githubToken,
+        startLine: 1,
+        endLine: 12000,
+        signal,
+      });
+      if (!fetched.ok || typeof fetched.content !== 'string') {
+        return {
+          ok: false,
+          summary: 'Gagal membuat outline ' + p,
+          response: { error: fetched.error || 'File tidak ditemukan: ' + p },
+        };
+      }
+      const rawLines = fetched.content.split('\n');
+      const filterQ = String(args?.query || '').trim().toLowerCase();
+      const symbols = [];
+      const symbolPatterns = [
+        /^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z0-9_$]+)/,
+        /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=\s*(?:async\s*)?(?:\(|useCallback|useMemo|React\.memo|forwardRef|memo)/,
+        /^\s*(?:export\s+)?(?:abstract\s+)?class\s+([A-Za-z0-9_$]+)/,
+        /^\s*(?:export\s+)?(?:interface|type|enum)\s+([A-Za-z0-9_$]+)/,
+        /^\s*(?:private|public|protected|internal|override|suspend)?\s*(?:fun|class|interface|object|data\s+class|sealed\s+class)\s+([A-Za-z0-9_$]+)/,
+        /^\s*(?:async\s+)?def\s+([A-Za-z0-9_]+)/,
+        /^\s*(#{1,3})\s+(.{2,80})/,
+      ];
+      for (let i = 0; i < rawLines.length; i++) {
+        const lineText = rawLines[i];
+        const lineNo = i + 1;
+        for (const pat of symbolPatterns) {
+          const m = lineText.match(pat);
+          if (m) {
+            const symName = (m[2] || m[1] || '').trim();
+            if (!filterQ || symName.toLowerCase().includes(filterQ) || lineText.toLowerCase().includes(filterQ)) {
+              symbols.push({
+                line: lineNo,
+                symbol: symName,
+                signature: lineText.trim().slice(0, 120),
+              });
+            }
+            break;
+          }
+        }
+        if (symbols.length >= 260) break;
+      }
+      return {
+        ok: true,
+        summary: `Outline ${p}: ${symbols.length} simbol (${fetched.totalLines || rawLines.length} baris)`,
+        response: {
+          path: p,
+          totalLines: fetched.totalLines || rawLines.length,
+          symbolCount: symbols.length,
+          truncated: symbols.length >= 260,
+          symbols,
+          hint: 'Gunakan workspace_read_file dengan startLine/endLine berdasarkan nomor baris simbol di atas.',
+        },
+      };
+    }
+
+    if (name === 'workspace_read_files') {
+      const reqList = Array.isArray(args?.files) ? args.files.slice(0, 6) : [];
+      if (reqList.length === 0) {
+        return { ok: false, summary: 'Daftar files kosong', response: { error: 'files array (1-6 item) wajib diisi' } };
+      }
+      const results = await Promise.all(
+        reqList.map(async (item) => {
+          const p = normWsPath(item?.path);
+          if (!p) return { path: '', ok: false, error: 'Path kosong' };
+          const fetched = await fetchFullWorkspaceFileContent(p, {
+            files,
+            workspaceState,
+            daytonaConfig,
+            githubProject,
+            githubToken,
+            startLine: item?.startLine,
+            endLine: item?.endLine,
+            signal,
+          });
+          if (!fetched.ok || typeof fetched.content !== 'string') {
+            return { path: p, ok: false, error: fetched.error || 'Tidak ditemukan' };
+          }
+          if (
+            (fetched.source === 'daytona-vm' || fetched.source === 'github') &&
+            !item?.startLine &&
+            !item?.endLine
+          ) {
+            const lang = detectWsLang(p);
+            files[p] = { path: p, content: fetched.content, language: lang, updatedAt: Date.now() };
+            sendEvent('workspace_file', { action: 'write', path: p, content: fetched.content, language: lang });
+          }
+          return {
+            path: p,
+            ok: true,
+            source: fetched.source || 'workspace',
+            ...(typeof fetched.totalLines === 'number' ? { totalLines: fetched.totalLines } : {}),
+            ...(fetched.truncated ? { truncated: true } : {}),
+            content: fetched.content,
+          };
+        })
+      );
+      let totalChars = 0;
+      const MAX_BATCH_CHARS = 45000;
+      const cappedResults = results.map((r) => {
+        if (!r.ok || typeof r.content !== 'string') return r;
+        const remaining = MAX_BATCH_CHARS - totalChars;
+        if (remaining <= 0) {
+          return {
+            ...r,
+            content: '// [Dipotong karena total batch melebihi 45.000 karakter — baca file ini terpisah dengan startLine/endLine]',
+            truncated: true,
+          };
+        }
+        if (r.content.length > remaining) {
+          totalChars += remaining;
+          return {
+            ...r,
+            content: r.content.slice(0, remaining) + '\n// ...[dipotong untuk batas batch]',
+            truncated: true,
+          };
+        }
+        totalChars += r.content.length;
+        return r;
+      });
+      const okCount = cappedResults.filter((r) => r.ok).length;
+      return {
+        ok: okCount > 0,
+        summary: `Batch baca ${okCount}/${reqList.length} file`,
+        response: {
+          count: cappedResults.length,
+          okCount,
+          files: cappedResults,
+        },
+      };
+    }
+
+    if (name === 'workspace_file_outline') {
+      const p = normWsPath(a.path || '');
+      const q = String(a.query || '').trim();
+      return (p || 'workspace') + (q ? ` (${q})` : '');
+    }
+    if (name === 'workspace_read_files') {
+      const list = Array.isArray(a.files) ? a.files.slice(0, 6) : [];
+      return list.map((f) => normWsPath(f?.path || '')).filter(Boolean).join(', ') || 'batch';
+    }
     if (name === 'workspace_read_file') {
       const p = normWsPath(args?.path);
       if (!p) return { ok: false, summary: 'Path kosong', response: { error: 'Path wajib diisi' } };
@@ -912,6 +1115,15 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
     if (name === 'workspace_patch_file') {
       const p = normWsPath(args?.path);
       if (!p) return { ok: false, summary: 'Path kosong', response: { error: 'Path wajib diisi' } };
+
+      if (args?.replace === undefined || args?.replace === null) {
+        return {
+          ok: false,
+          summary: 'Parameter replace wajib diisi',
+          response: { error: 'Parameter replace wajib diisi (boleh "" untuk menghapus blok).' },
+        };
+      }
+
       const fetched = await fetchFullWorkspaceFileContent(p, {
         files,
         workspaceState,
@@ -920,33 +1132,156 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
         githubToken,
         signal,
       });
-      if (!fetched.ok || typeof fetched.content !== "string") {
+      if (!fetched.ok || typeof fetched.content !== 'string') {
         return {
           ok: false,
-          summary: "Patch gagal: " + p,
-          response: { error: fetched.error || "File tidak ditemukan." },
+          summary: 'Patch gagal: ' + p,
+          response: { error: fetched.error || 'File tidak ditemukan.' },
         };
       }
       if (fetched.truncated) {
         return {
           ok: false,
-          summary: "Patch ditolak (konten terpotong): " + p,
+          summary: 'Patch ditolak (konten terpotong): ' + p,
           response: {
-            error: "Isi file pada snapshot terpotong karena payload besar dan VM/GitHub tidak aktif. Gunakan workspace_write_file untuk menulis ulang utuh atau aktifkan Daytona.",
+            error:
+              'Isi file pada snapshot terpotong karena payload besar dan VM/GitHub tidak aktif. Gunakan workspace_write_file untuk menulis ulang utuh atau aktifkan Daytona.',
           },
         };
       }
-      const currentContent = fetched.content;
-      const search = String(args?.search ?? '');
-      const replace = String(args?.replace ?? '');
-      if (!search || !currentContent.includes(search)) {
-        return {
-          ok: false,
-          summary: "Search tidak cocok di " + p,
-          response: { error: "Blok search tidak ditemukan. Panggil workspace_read_file terlebih dahulu untuk melihat isi terbaru." },
-        };
+
+      const hasCrlf = fetched.content.includes('\r\n');
+      const currentContent = fetched.content.replace(/\r\n/g, '\n');
+      const lines = currentContent.split('\n');
+      const totalLines = lines.length;
+
+      const hasStart = args?.startLine !== undefined && args?.startLine !== null;
+      const hasEnd = args?.endLine !== undefined && args?.endLine !== null;
+      const search = typeof args?.search === 'string' ? args.search.replace(/\r\n/g, '\n') : '';
+      const replace = String(args.replace).replace(/\r\n/g, '\n');
+
+      let nextContent = '';
+      let patchMode = 'search_replace';
+      let appliedRange = null;
+
+      const findLineNumbersOfOccurrences = (haystack, needle) => {
+        const hitLines = [];
+        let fromIdx = 0;
+        while (fromIdx < haystack.length && hitLines.length < 10) {
+          const found = haystack.indexOf(needle, fromIdx);
+          if (found === -1) break;
+          const lineNo = haystack.slice(0, found).split('\n').length;
+          hitLines.push(lineNo);
+          fromIdx = found + Math.max(1, needle.length);
+        }
+        return hitLines;
+      };
+
+      if (hasStart || hasEnd) {
+        const startLine = Number(args?.startLine);
+        const endLine = Number(args?.endLine ?? args?.startLine);
+        if (
+          !Number.isInteger(startLine) ||
+          !Number.isInteger(endLine) ||
+          startLine < 1 ||
+          endLine < startLine ||
+          endLine > totalLines
+        ) {
+          return {
+            ok: false,
+            summary: `Rentang baris tidak valid di ${p}`,
+            response: {
+              error: `startLine (${args?.startLine}) - endLine (${args?.endLine}) di luar batas file (1..${totalLines}). Panggil workspace_file_outline atau workspace_read_file terlebih dahulu.`,
+              totalLines,
+            },
+          };
+        }
+
+        const sliceStart = startLine - 1;
+        const sliceEnd = endLine;
+        const scopedLines = lines.slice(sliceStart, sliceEnd);
+        const scopedText = scopedLines.join('\n');
+
+        if (search) {
+          const occurrences = findLineNumbersOfOccurrences(scopedText, search);
+          if (occurrences.length === 0) {
+            return {
+              ok: false,
+              summary: `Search tidak cocok di ${p}:${startLine}-${endLine}`,
+              response: {
+                error: `Blok search tidak ditemukan di rentang baris ${startLine}–${endLine}. Baca rentang tersebut dengan workspace_read_file atau gunakan direct line-range (tanpa search).`,
+              },
+            };
+          }
+          if (occurrences.length > 1) {
+            const absLines = occurrences.map((rel) => startLine + rel - 1);
+            return {
+              ok: false,
+              summary: `Search ambigu di ${p}:${startLine}-${endLine}`,
+              response: {
+                error: `Teks search muncul ${occurrences.length} kali dalam rentang ${startLine}–${endLine} (sekitar baris ${absLines.join(', ')}). Persempit startLine/endLine.`,
+              },
+            };
+          }
+          patchMode = 'scoped_search_replace';
+          const updatedScope = scopedText.replace(search, () => replace);
+          const nextLines = [
+            ...lines.slice(0, sliceStart),
+            ...updatedScope.split('\n'),
+            ...lines.slice(sliceEnd),
+          ];
+          nextContent = nextLines.join('\n');
+        } else {
+          patchMode = 'line_range_replace';
+          const replacementLines = replace === '' ? [] : replace.split('\n');
+          const nextLines = [
+            ...lines.slice(0, sliceStart),
+            ...replacementLines,
+            ...lines.slice(sliceEnd),
+          ];
+          nextContent = nextLines.join('\n');
+        }
+        appliedRange = `${startLine}-${endLine}`;
+      } else {
+        if (!search) {
+          return {
+            ok: false,
+            summary: `Parameter patch kurang lengkap di ${p}`,
+            response: {
+              error: 'Berikan (search + replace) atau (startLine + endLine + replace).',
+            },
+          };
+        }
+        const occurrences = findLineNumbersOfOccurrences(currentContent, search);
+        if (occurrences.length === 0) {
+          return {
+            ok: false,
+            summary: 'Search tidak cocok di ' + p,
+            response: {
+              error:
+                'Blok search tidak ditemukan. Gunakan workspace_file_outline + workspace_read_file, atau gunakan parameter startLine/endLine.',
+            },
+          };
+        }
+        if (occurrences.length > 1) {
+          return {
+            ok: false,
+            summary: `Search ambigu (${occurrences.length} lokasi) di ${p}`,
+            response: {
+              error: `Blok search ditemukan di ${occurrences.length} baris berbeda (${occurrences.join(', ')}). Sertakan startLine & endLine agar patch tepat sasaran.`,
+              matchedLines: occurrences,
+            },
+          };
+        }
+        nextContent = currentContent.replace(search, () => replace);
       }
-      const nextContent = currentContent.replace(search, () => replace);
+
+      if (hasCrlf) {
+        nextContent = nextContent.replace(/\n/g, '\r\n');
+      }
+
+      const newTotalLines = nextContent.replace(/\r\n/g, '\n').split('\n').length;
+      const lineDelta = newTotalLines - totalLines;
       const language = files[p]?.language || detectWsLang(p);
       files[p] = { path: p, content: nextContent, language, updatedAt: Date.now() };
       if (workspaceState.deletedPaths instanceof Set) {
@@ -984,8 +1319,21 @@ async function executeWorkspaceTool({ name, args, workspaceState, daytonaConfig 
       }
       return {
         ok: true,
-        summary: "Patch " + p + " sukses" + (syncedToVm ? " [VM synced]" : ""),
-        response: { ok: true, path: p, syncedToVm },
+        summary:
+          `Patch ${p}` +
+          (appliedRange ? `:${appliedRange}` : '') +
+          ` (${lineDelta >= 0 ? '+' + lineDelta : lineDelta} baris)` +
+          (syncedToVm ? ' [VM synced]' : ''),
+        response: {
+          ok: true,
+          path: p,
+          mode: patchMode,
+          ...(appliedRange ? { range: appliedRange } : {}),
+          previousLines: totalLines,
+          newTotalLines,
+          lineDelta,
+          syncedToVm,
+        },
       };
     }
 
@@ -2044,6 +2392,8 @@ export async function runResilientGeminiChat({
     'workspace_list_files',
     'workspace_search',
     'workspace_read_file',
+    'workspace_read_files',
+    'workspace_file_outline',
     'github_list_files',
     'github_search_code',
     'github_read_file',
@@ -2117,6 +2467,14 @@ export async function runResilientGeminiChat({
     if (name === 'workspace_list_files') {
       return `workspace_list_files::${normWsPath(a.dir || a.directory || '')}::${String(a.query || '').trim().toLowerCase()}`;
     }
+    if (name === 'workspace_file_outline') {
+      return `workspace_file_outline::${normWsPath(a.path || '')}::${String(a.query || '').trim().toLowerCase()}`;
+    }
+    if (name === 'workspace_read_files') {
+      const list = Array.isArray(a.files) ? a.files.slice(0, 6) : [];
+      const key = list.map((f) => `${normWsPath(f?.path || '')}#${f?.startLine ?? 1}-${f?.endLine ?? 'end'}`).join('|');
+      return `workspace_read_files::${key}`;
+    }
     if (name === 'workspace_read_file') {
       return `workspace_read_file::${normWsPath(a.path || '')}#${a.startLine ?? 1}-${a.endLine ?? 'end'}`;
     }
@@ -2144,11 +2502,13 @@ export async function runResilientGeminiChat({
   };
 
   const invalidateWorkspaceCaches = (mutatedPath = '', invalidateAllReads = false) => {
-    const normMutated = normWsPath(mutatedPath);
+    const normMutated = normWsPath(mutatedPath).split(':')[0];
     for (const key of Array.from(completedToolSignatureSet)) {
       if (
         key.startsWith('workspace_search::') ||
         key.startsWith('workspace_list_files::') ||
+        key.startsWith('workspace_read_files::') ||
+        matchesReadKey(key, 'workspace_file_outline::', normMutated, invalidateAllReads) ||
         matchesReadKey(key, 'workspace_read_file::', normMutated, invalidateAllReads) ||
         matchesReadKey(key, 'github_read_file::', normMutated, invalidateAllReads)
       ) {
@@ -2159,6 +2519,8 @@ export async function runResilientGeminiChat({
       if (
         key.startsWith('workspace_search::') ||
         key.startsWith('workspace_list_files::') ||
+        key.startsWith('workspace_read_files::') ||
+        matchesReadKey(key, 'workspace_file_outline::', normMutated, invalidateAllReads) ||
         matchesReadKey(key, 'workspace_read_file::', normMutated, invalidateAllReads) ||
         matchesReadKey(key, 'github_read_file::', normMutated, invalidateAllReads)
       ) {
@@ -2249,13 +2611,26 @@ export async function runResilientGeminiChat({
   let totalAnswerText = '';
   let toolsHaveBeenUsed = false;
 
-  const MAX_TOOL_ROUNDS = isDeviceMode ? 24 : isEmergentMode ? 28 : hasGitHubTools ? 6 : 1;
-  const MAX_TOTAL_TOOL_CALLS = isDeviceMode ? 48 : isEmergentMode ? 80 : 24;
-  const MAX_SEARCH_CALLS = 20;
+  const MAX_TOOL_ROUNDS = isDeviceMode ? 24 : isEmergentMode ? 36 : hasGitHubTools ? 6 : 1;
+  const MAX_TOTAL_TOOL_CALLS = isEmergentMode ? 120 : isDeviceMode ? 48 : 24;
+  const EXPLORE_CALL_SOFT_CAP = 85;
+  const MAX_SEARCH_CALLS = 28;
+  const READ_EXPLORE_TOOLS = new Set([
+    'workspace_list_files',
+    'workspace_search',
+    'workspace_read_file',
+    'workspace_read_files',
+    'workspace_file_outline',
+    'github_list_files',
+    'github_search_code',
+    'github_read_file',
+  ]);
   const MAX_RUN_TOOL_PHASE_MS = 180_000;
   const runStartedAt = Date.now();
   let totalToolCallsExecuted = 0;
   let searchCallsExecuted = 0;
+  let exploreCallsExecuted = 0;
+  let limitHitReason = '';
   let cachedSkipCount = 0;
   let hitRoundLimit = false;
 
@@ -2547,7 +2922,7 @@ export async function runResilientGeminiChat({
         workspaceState.plan &&
         workspaceState.plan.tasks.some((t) => t.status === 'pending' || t.status === 'in_progress')
       ) {
-        hitRoundLimit = true;
+        hitRoundLimit = true; if (!limitHitReason) limitHitReason = 'round_or_time_limit';
       }
       break;
     }
@@ -2616,9 +2991,33 @@ export async function runResilientGeminiChat({
             },
           };
         } else {
+          if (isEmergentMode && READ_EXPLORE_TOOLS.has(fc.name)) {
+            exploreCallsExecuted += 1;
+            if (exploreCallsExecuted > EXPLORE_CALL_SOFT_CAP) {
+              const reserveMsg = `Budget eksplorasi (${EXPLORE_CALL_SOFT_CAP} call) habis; sisa ${MAX_TOTAL_TOOL_CALLS - EXPLORE_CALL_SOFT_CAP} call dicadangkan khusus untuk write/patch/verify.`;
+              sendEvent('tool_result', {
+                id: callId,
+                name: fc.name,
+                argsSummary,
+                status: 'error',
+                resultSummary: reserveMsg,
+                durationMs: Math.max(1, Date.now() - toolStartedAt),
+              });
+              return {
+                functionResponse: {
+                  name: fc.name,
+                  response: {
+                    error: reserveMsg + ' Segera lakukan perubahan kode via workspace_write_file/workspace_patch_file dan jalankan workspace_verify_project.',
+                    exploreBudgetReserved: true,
+                  },
+                },
+              };
+            }
+          }
           totalToolCallsExecuted += 1;
           if (totalToolCallsExecuted > MAX_TOTAL_TOOL_CALLS) {
-            const budgetMsg = `Batas maksimal ${MAX_TOTAL_TOOL_CALLS} tool call per giliran tercapai.`;
+            if (!limitHitReason) limitHitReason = 'tool_call_limit';
+            const budgetMsg = `Batas maksimal ${MAX_TOTAL_TOOL_CALLS} tool call per segmen tercapai.`;
             sendEvent('tool_result', {
               id: callId,
               name: fc.name,
@@ -2764,6 +3163,7 @@ export async function runResilientGeminiChat({
 
     const hasSequentialStateTools = roundOutcome.functionCalls.some((fc) => {
       const n = String(fc?.name || '');
+      if (READ_EXPLORE_TOOLS.has(n)) return false;
       return (
         n.startsWith('emergent_') ||
         n.startsWith('workspace_') ||
@@ -2869,6 +3269,47 @@ export async function runResilientGeminiChat({
             }
 
             if (
+              fr.name === 'workspace_file_outline' &&
+              Array.isArray(resp.symbols) &&
+              resp.symbols.length > 25
+            ) {
+              return {
+                functionResponse: {
+                  name: fr.name,
+                  response: {
+                    path: resp.path,
+                    totalLines: resp.totalLines,
+                    symbolCount: resp.symbolCount,
+                    symbolsPreview: resp.symbols.slice(0, 20),
+                    _pruned: 'Outline lama dipadatkan untuk hemat token.',
+                  },
+                },
+              };
+            }
+
+            if (
+              fr.name === 'workspace_read_files' &&
+              Array.isArray(resp.files) &&
+              resp.files.length > 0
+            ) {
+              return {
+                functionResponse: {
+                  name: fr.name,
+                  response: {
+                    count: resp.count,
+                    okCount: resp.okCount,
+                    files: resp.files.map((f) => ({
+                      path: f.path,
+                      ok: f.ok,
+                      totalLines: f.totalLines,
+                      _pruned: 'Isi batch read lama dipadatkan untuk hemat token.',
+                    })),
+                  },
+                },
+              };
+            }
+
+            if (
               (fr.name === 'workspace_read_file' || fr.name === 'github_read_file') &&
               typeof resp.content === 'string' &&
               resp.content.length > 1500
@@ -2893,7 +3334,19 @@ export async function runResilientGeminiChat({
     }
   }
 
-  if (totalAnswerText.trim().length === 0) {
+  const hasUnfinishedPlanTasks = Boolean(
+    workspaceState.plan &&
+      Array.isArray(workspaceState.plan.tasks) &&
+      workspaceState.plan.tasks.some((t) => t.status === 'pending' || t.status === 'in_progress')
+  );
+  const needsAutoContinue = Boolean(
+    isEmergentMode &&
+      !workspaceState.clarificationEmitted &&
+      !signal?.aborted &&
+      (limitHitReason || (hasUnfinishedPlanTasks && totalAnswerText.trim().length === 0))
+  );
+
+  if (totalAnswerText.trim().length === 0 && !needsAutoContinue) {
     if (workspaceState.clarificationEmitted) {
       sendEvent('delta', {
         text: 'Silakan pilih opsi atau isi preferensi Anda pada kartu brief di atas, lalu klik **Bangun Sesuai Pilihan**.',
@@ -2915,7 +3368,7 @@ export async function runResilientGeminiChat({
       (t) => t.status === 'in_progress' || t.status === 'pending'
     );
 
-    if (hitRoundLimit && hasUnfinished && !hasFailed) {
+    if ((hitRoundLimit || needsAutoContinue) && hasUnfinished && !hasFailed) {
       if (workspaceState.plan.status !== 'building') {
         workspaceState.plan = {
           ...workspaceState.plan,
@@ -2953,5 +3406,11 @@ export async function runResilientGeminiChat({
     model: activeModel,
     finishReason: lastFinishReason || 'STOP',
     isDemo: false,
+    ...(needsAutoContinue
+      ? {
+          needsAutoContinue: true,
+          continueReason: limitHitReason || 'unfinished_plan_tasks',
+        }
+      : {}),
   });
 }

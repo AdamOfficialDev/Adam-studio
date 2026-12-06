@@ -1,6 +1,13 @@
 import Dexie, { type Table } from 'dexie';
 import { loadConversations } from '@/lib/storage';
-import type { Conversation } from '@/types/chat';
+import type {
+  Conversation,
+  EmergentClarification,
+  EmergentPlan,
+  TokenUsage,
+  ToolTraceItem,
+  VirtualWorkspace,
+} from '@/types/chat';
 
 const MIGRATION_FLAG_KEY = 'adam-studio-idb-migrated-v1';
 
@@ -183,4 +190,60 @@ export async function restoreConversationsBackup(rawJson: string): Promise<Conve
   lastSyncedRefs.clear();
   for (const conv of merged) lastSyncedRefs.set(conv.id, conv);
   return merged;
+}
+
+export interface SegmentCheckpointPayload {
+  convId: string;
+  assistantMessageId: string;
+  content: string;
+  thought?: string;
+  toolEvents?: ToolTraceItem[];
+  plan?: EmergentPlan;
+  clarification?: EmergentClarification;
+  usage?: TokenUsage;
+  statusText?: string;
+  workspace?: VirtualWorkspace;
+}
+
+/**
+ * Menulis snapshot workspace & progress pesan asisten secara atomik ke IndexedDB
+ * di akhir setiap segmen Auto-Continue agar progres aman dari tab refresh/crash.
+ */
+export async function saveSegmentCheckpointToIdb(
+  payload: SegmentCheckpointPayload
+): Promise<boolean> {
+  try {
+    const existing = await db.conversations.get(payload.convId);
+    if (!existing) return false;
+
+    const updatedConv: Conversation = {
+      ...existing,
+      ...(payload.workspace ? { workspace: payload.workspace } : {}),
+      updatedAt: Date.now(),
+      messages: existing.messages.map((m) =>
+        m.id !== payload.assistantMessageId
+          ? m
+          : {
+              ...m,
+              content: payload.content,
+              thought: payload.thought || undefined,
+              toolEvents:
+                payload.toolEvents && payload.toolEvents.length > 0
+                  ? payload.toolEvents
+                  : m.toolEvents,
+              ...(payload.plan ? { plan: payload.plan } : {}),
+              ...(payload.clarification ? { clarification: payload.clarification } : {}),
+              ...(payload.usage ? { usage: payload.usage } : {}),
+              statusText: payload.statusText,
+              isStreaming: true,
+            }
+      ),
+    };
+
+    await db.conversations.put(updatedConv);
+    lastSyncedRefs.set(payload.convId, updatedConv);
+    return true;
+  } catch {
+    return false;
+  }
 }

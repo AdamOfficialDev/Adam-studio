@@ -22,6 +22,10 @@ export interface ActiveStreamState {
   tps: number;
   thinkingDurationMs?: number;
   usage?: TokenUsage;
+  segmentIndex?: number;
+  maxSegments?: number;
+  totalToolCount?: number;
+  isAutoContinuing?: boolean;
 }
 
 let currentState: ActiveStreamState | null = null;
